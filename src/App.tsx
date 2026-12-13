@@ -849,21 +849,28 @@ function MatchRow({
 
 /* ====== 시즌 구분 (컴포넌트 밖) ====== */
 const HALF_CUTOFFS: Record<number, string> = {
-  2026: "2026-06-13", // 2026년: 6/14 부터 하반기
+  2026: "2026-06-13", // 2026년: 6/14부터 하반기
 };
 
 function seasonIdFromISO(iso: string): string {
   const y = Number(String(iso).slice(0, 4));
   if (!Number.isFinite(y) || y < 2000) return "";
+
+  // 2026년 12월 20일부터 2027년 상반기로 분류
+  if (y === 2026 && iso >= "2026-12-20") {
+    return "2027-1";
+  }
+
   const cutoff = HALF_CUTOFFS[y];
   if (cutoff) {
     return iso <= cutoff ? `${y}-1` : `${y}-2`;
   }
+
   // 커트 날짜 미지정 연도는 기존 방식(6월 이하 = 상반기)
   const m = Number(String(iso).slice(5, 7));
   return m <= 6 ? `${y}-1` : `${y}-2`;
 }
-
+    
 /* ====== 메인 App ====== */
 export default function App() {
   // 데이터 내보내기(JSON)
