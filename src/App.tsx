@@ -849,27 +849,34 @@ function MatchRow({
 
 /* ====== 시즌 구분 (컴포넌트 밖) ====== */
 const HALF_CUTOFFS: Record<number, string> = {
-  2026: "2026-06-13", // 2026년: 6/14부터 하반기
+  2026: "2026-06-13", // 2026년: 6/14 부터 하반기
+};
+
+// ✅ 추가: 이 날짜부터는 "다음 해 상반기"로 취급
+const NEXT_YEAR_STARTS: Record<number, string> = {
+  2026: "2026-12-20", // 2026-12-20 부터 2027 상반기
 };
 
 function seasonIdFromISO(iso: string): string {
-  const y = Number(String(iso).slice(0, 4));
+  const d = String(iso).slice(0, 10); // YYYY-MM-DD만 사용
+  const y = Number(d.slice(0, 4));
   if (!Number.isFinite(y) || y < 2000) return "";
 
-  // 2026년 12월 20일부터 2027년 상반기로 분류
-  if (y === 2026 && iso >= "2026-12-20") {
-    return "2027-1";
+  // ✅ 추가: 다음 해 상반기 조기 시작 체크 (상/하반기 판정보다 먼저)
+  const nextStart = NEXT_YEAR_STARTS[y];
+  if (nextStart && d >= nextStart) {
+    return `${y + 1}-1`;
   }
 
   const cutoff = HALF_CUTOFFS[y];
   if (cutoff) {
-    return iso <= cutoff ? `${y}-1` : `${y}-2`;
+    return d <= cutoff ? `${y}-1` : `${y}-2`;
   }
-
   // 커트 날짜 미지정 연도는 기존 방식(6월 이하 = 상반기)
-  const m = Number(String(iso).slice(5, 7));
+  const m = Number(d.slice(5, 7));
   return m <= 6 ? `${y}-1` : `${y}-2`;
 }
+
     
 /* ====== 메인 App ====== */
 export default function App() {
