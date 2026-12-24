@@ -10,6 +10,7 @@ import LabuSettings from "./components/LabuSettings";
 import { CardGallery, CardModal, PlayerCardInfo } from "./components/CardViews";
 import { computeLabu, isLabuOn } from "./lib/labu/engine";
 import { makeGetLiveCard } from "./lib/liveCard";
+import TeamBuilder, { type TeamBuildResult } from "./components/TeamBuilder";
 import SeasonManager from "./components/SeasonManager";
 import type { GKFieldProfile, LabuConfig, PlayerCard as PlayerCardData, Season } from "./lib/cardTypes";
 import {
@@ -911,7 +912,7 @@ export default function App() {
 
   
   // (레거시 app_state 자동 하이드레이션 제거: 오래된 데이터가 최신 기록을 덮어쓸 수 있었음)
-const [page, setPage] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7>(2);
+const [page, setPage] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8>(2);
   // 팀 구성 영역 접기/펼치기 (경기 기록 편의용, 화면 표시 전용 · localStorage 저장)
   const [teamComposeHidden, setTeamComposeHidden] = useState<boolean>(() => {
     try { return localStorage.getItem("team-compose-hidden") === "1"; } catch { return false; }
@@ -1249,6 +1250,36 @@ const patchSession = (patch: Partial<Session>) => {
     if (readonly) return;
     const curr = cur.rosterViewConfirmed?.[tid] ?? false;
     patchSession({ rosterViewConfirmed: { ...(cur.rosterViewConfirmed || { A: false, B: false, C: false, D: false }), [tid]: !curr } });
+  };
+
+  /** 자동 팀 구성 확정: 현재 날짜 명단만 바꾸고 경기 기록(matches, matchStats)은 건드리지 않는다 */
+  const applyBuiltTeams = (r: TeamBuildResult) => {
+    if (readonly) return;
+    const matches = asArray<Match>(cur.matches, []);
+    const hasRoster = TEAM_IDS.some(t => asArray(cur.rosters?.[t], []).length > 0);
+    if ((hasRoster || matches.length > 0) && !window.confirm(
+      `${ensureSunday(sessionDate)}에 이미 ${[hasRoster && "명단", matches.length > 0 && `경기 기록 ${matches.length}개`].filter(Boolean).join("과 ")}가 있습니다.\n` +
+      `명단을 새로 바꿀까요? 경기 기록은 지워지지 않습니다.`
+    )) return;
+    const byTeam = <T,>(fn: (tid: TeamId, i: number) => T) =>
+      Object.fromEntries(TEAM_IDS.map((t, i) => [t, fn(t, i)])) as Record<TeamId, T>;
+    patchSession({
+      rosters: byTeam((_, i) => r.rosters[i] ?? []),
+      // 흰색 팀 경기가 이미 있으면 그 기록의 순위 계산이 바뀌지 않게 유지
+      hasTeamD: r.rosters.length === 4 || matches.some(m => m.home === "D" || m.away === "D"),
+      posOverrides: Object.fromEntries(r.fieldGkIds.map(id => [id, "필드" as const])),
+      rosterViewConfirmed: byTeam((_, i) => i < r.rosters.length),
+      // 용병 자리까지 보이도록 용병 포함 인원에 맞는 포메이션으로
+      formations: byTeam((t, i) => {
+        const now = cur.formations?.[t] ?? "1-2-1", n = r.headcounts[i] ?? 0;
+        if (n >= 6) return "2-2-2";
+        if (n === 5) return "2-2-1";
+        return now === "2-2-1" || now === "2-2-2" ? "1-2-1" : now;
+      }),
+    });
+    setGkFieldProfiles(prev => ({ ...prev, ...r.gkProfiles }));
+    if (teamComposeHidden) toggleTeamCompose();
+    setPage(2);
   };
 
   const updateMatch = (id: string, patch: Partial<Match>, opts?: { reevalGK?: boolean }) => {
@@ -1942,6 +1973,7 @@ const setGkAward = (pid: string | null) => {
       <nav className="tabs">
         <button className={page === 1 ? "tab active" : "tab"} onClick={() => setPage(1)}>선수 관리</button>
         <button className={page === 2 ? "tab active" : "tab"} onClick={() => setPage(2)}>일자별 경기 기록</button>
+        <button className={page === 8 ? "tab active" : "tab"} onClick={() => setPage(8)}>자동 팀 구성</button>
         <button className={page === 3 ? "tab active" : "tab"} onClick={() => setPage(3)}>전체 순위</button>
         <button className={page === 5 ? "tab active" : "tab"} onClick={() => setPage(5)}>랭킹 보드</button>
         <button className={page === 4 ? "tab active" : "tab"} onClick={() => setPage(4)}>선수 분석</button>
@@ -1949,7 +1981,7 @@ const setGkAward = (pid: string | null) => {
         <button className={page === 7 ? "tab active" : "tab"} onClick={() => setPage(7)}>설정</button>
       </nav>
 
-      {page === 2 && (
+      {(page === 2 || page === 8) && (
         <div className="date-bar">
           <label className="label-strong">📅 날짜</label>
           <input type="date" value={ensureSunday(sessionDate)} onChange={e => setSessionDate(ensureSunday(e.target.value))} />
@@ -2019,6 +2051,15 @@ const setGkAward = (pid: string | null) => {
           onSave={saveCard} onSeed={next => { if (!readonly) setCards(prev => ({ ...prev, ...next })); }}
           onFace={changeCardFace} onRemoveFace={id => { if (!readonly) setCardFace(id, undefined); }} />
       </>)}
+
+      {/* 입력 중인 내용이 탭을 옮겨도 남도록 숨기기만 한다 */}
+      <div className={page === 8 ? "" : "hidden"}>
+        <TeamBuilder players={activePlayersSorted} getLiveCard={getLiveCard} readonly={readonly}
+          gkFieldProfiles={gkFieldProfiles}
+          onGkProfile={(pid, v) => { if (!readonly) setGkFieldProfiles(prev => ({ ...prev, [pid]: v })); }}
+          teamLabels={TEAM_IDS.map(t => TEAM_LABELS[t])} dateLabel={ensureSunday(sessionDate)}
+          onConfirm={applyBuiltTeams} />
+      </div>
 
       {page === 6 && <CardGallery players={activePlayersSorted} getLiveCard={getLiveCard} />}
 
@@ -3391,6 +3432,18 @@ const setGkAward = (pid: string | null) => {
         .card-form-grid output { padding:10px 12px; text-align:center; font-size:18px; font-weight:800; color:var(--accent); }
         .card-face-thumb { height:72px; border-radius:8px; background:var(--bg-2); }
         .file-btn { padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--elev); font-size:14px; font-weight:600; cursor:pointer; }
+
+        /* ===== 자동 팀 구성 ===== */
+        .team-builder h4 { margin:18px 0 8px; }
+        .tb-players { display:grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap:2px; }
+        .tb-players .subtle { margin-left:auto; }
+        .tb-primary { background: linear-gradient(180deg, var(--accent), var(--gold-2)) !important; color:#1A1508 !important; font-weight:700; }
+        .tb-teams { display:grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap:12px; margin-top:8px; }
+        .tb-ovr { font-weight:800; color:var(--accent); margin-top:6px; }
+        .tb-stats { display:grid; grid-template-columns: repeat(6, 1fr); margin:6px 0; font-size:12px; text-align:center; }
+        .tb-stats small { display:block; color:var(--muted); font-size:10px; }
+        .tb-unit { display:grid; grid-template-columns: 1fr auto auto; gap:8px; align-items:center; padding:5px 0; border-top:1px solid var(--line-soft); cursor:grab; font-size:14px; }
+        .team-builder .mini-select, .tb-unit .mini-select { padding:5px 28px 5px 8px !important; font-size:13px !important; }
 
         /* ===== 선수 카드 ===== */
         .pcard { display:block; width:100%; height:auto; isolation:isolate; }
