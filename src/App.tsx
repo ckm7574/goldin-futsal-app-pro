@@ -6,6 +6,9 @@ import { CARD_FACE_SIDE, uploadPlayerPhoto, markPhotoForCleanup, cleanupUnusedPh
 import { normalizeExtras, stableStringify, type PersistExtras } from "./lib/persistExtras";
 import { UNASSIGNED_SEASON, defaultSeasonId, seasonIdFromISO, sortSeasonsDesc } from "./lib/seasons";
 import CardEditor from "./components/CardEditor";
+import LabuSettings from "./components/LabuSettings";
+import { computeLabu } from "./lib/labu/engine";
+import { makeGetLiveCard } from "./lib/liveCard";
 import SeasonManager from "./components/SeasonManager";
 import type { GKFieldProfile, LabuConfig, PlayerCard as PlayerCardData, Season } from "./lib/cardTypes";
 import {
@@ -1543,6 +1546,16 @@ const setGkAward = (pid: string | null) => {
     return out;
   }
 
+  // ===== 라부 · 라이브 능력치 (저장하지 않고 경기 기록에서 매번 계산) =====
+  const labuTimelines = useMemo(
+    () => computeLabu({ sessionsByDate, players, cards, labuConfig, scoresOf: calcScores }),
+    [sessionsByDate, cards, labuConfig, players] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const getLiveCard = useMemo(
+    () => makeGetLiveCard(players, cards, labuConfig, labuTimelines),
+    [players, cards, labuConfig, labuTimelines]
+  );
+
   const dailyScores = useMemo(() => calcScores(cur, sessionDate), [cur, players, globalTeamNames, sessionDate]);
   const sortedDaily = useMemo(
     () => Object.entries(dailyScores).map(([pid, v]: any) => ({ id: pid, ...v })).sort((a, b) => b.total - a.total || collate(a.name, b.name)),
@@ -1999,9 +2012,12 @@ const setGkAward = (pid: string | null) => {
           onFace={changeCardFace} onRemoveFace={id => { if (!readonly) setCardFace(id, undefined); }} />
       </>)}
 
-      {page === 7 && (
+      {page === 7 && (<>
         <SeasonManager seasons={seasons} readonly={readonly} onChange={next => { if (!readonly) setSeasons(next); }} />
-      )}
+        <LabuSettings config={labuConfig} dates={allSessionKeysSorted} readonly={readonly}
+          lastPlayed={allSessionKeysSorted.filter(k => (sessionsByDate[k].matches ?? []).length > 0).pop() ?? null}
+          onChange={next => { if (!readonly) setLabuConfig(next); }} />
+      </>)}
 
       {page === 2 && (
         <>

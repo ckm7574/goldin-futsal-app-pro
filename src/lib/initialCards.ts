@@ -17,7 +17,7 @@ const INITIAL_GK: Record<string, { stats: Six; ovr: number }> = {};
 export function missingInitialCards(players: PlayerLite[], cards: Record<string, PlayerCard>): Record<string, PlayerCard> {
   const out: Record<string, PlayerCard> = {};
   for (const p of players) {
-    if (!p.active || hasStats(cards[p.id], p.pos)) continue;
+    if (p.active === false || hasStats(cards[p.id], p.pos)) continue;
     const base = { styleOverride: null, ...cards[p.id], playerId: p.id };
     if (p.pos === "GK" && INITIAL_GK[p.name]) {
       const { stats: [div, han, kic, ref, spd, pos], ovr } = INITIAL_GK[p.name];

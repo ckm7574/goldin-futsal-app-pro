@@ -38,3 +38,16 @@ export function makeTempStats(ovr: number, style: PlayStyle): FieldStats {
 }
 
 export const statKeysOf = (pos: PlayerLite["pos"]): readonly string[] => (pos === "GK" ? GK_KEYS : FIELD_KEYS);
+
+/* ===== 등급 (라이브 OVR 기준) — 등급 구분은 여기 한 곳에만 둔다 ===== */
+export type Tier = "iron" | "bronze" | "silver" | "sapphire" | "gold" | "purple" | "rainbow";
+export const TIERS: { tier: Tier; min: number; label: string }[] = [
+  { tier: "rainbow", min: 100, label: "무지개" },
+  { tier: "purple", min: 90, label: "보라" },
+  { tier: "gold", min: 80, label: "골드" },
+  { tier: "sapphire", min: 70, label: "사파이어" },
+  { tier: "silver", min: 60, label: "실버" },
+  { tier: "bronze", min: 50, label: "브론즈" },
+  { tier: "iron", min: -Infinity, label: "아이언" },
+];
+export const tierOf = (ovr: number): Tier => TIERS.find(t => ovr >= t.min)?.tier ?? "iron";
