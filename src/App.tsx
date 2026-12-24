@@ -3372,6 +3372,12 @@ const setGkAward = (pid: string | null) => {
         .card-face-thumb { height:72px; border-radius:8px; background:var(--bg-2); }
         .file-btn { padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--elev); font-size:14px; font-weight:600; cursor:pointer; }
 
+        /* ===== 선수 카드 ===== */
+        .pcard { display:block; width:100%; height:auto; isolation:isolate; }
+        .pcard-holo { animation: pcard-holo 3.2s linear infinite; }
+        @keyframes pcard-holo { from { transform: translateX(0); } to { transform: translateX(1326px); } }
+        @media (prefers-reduced-motion: reduce) { .pcard-holo { animation:none; transform: translateX(663px); } }
+
         /* ===== 포메이션 미리보기 ===== */
         .formation-card { margin-top:10px; border:1px solid var(--line); border-radius:10px; padding:8px; background:#0D1016; }
         .formation-title { font-weight:700; margin-bottom:6px; font-size:13px; }
