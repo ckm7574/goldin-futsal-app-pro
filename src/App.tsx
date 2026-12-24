@@ -3,7 +3,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRealtimeJsonState } from "./lib/realtimeStore";
 import { useAdminLock } from "./lib/adminLock";
 import { uploadPlayerPhoto, markPhotoForCleanup, cleanupUnusedPhotos } from "./lib/playerPhotos";
-import FifaSection from "./components/FifaSection.supabase";
+import { normalizeExtras, stableStringify, type PersistExtras } from "./lib/persistExtras";
+import type { GKFieldProfile, LabuConfig, PlayerCard as PlayerCardData, Season } from "./lib/cardTypes";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
   RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
@@ -66,7 +67,7 @@ type PersistShape = {
   teamNames: Record<TeamId, string>;
   sessionsByDate: Record<string, Session>;
   sessionDate: string;
-};
+} & PersistExtras;
 
 const DEFAULT_PLAYERS = [
   { name: "강민성", pos: "필드" },
@@ -380,7 +381,7 @@ const teamNames = (s?.teamNames && typeof s.teamNames === "object")
 
       const gkAward: string | null = (typeof s?.gkAward === "string" && s.gkAward) ? s.gkAward : null;
 
-      sessionsByDate[ensureSunday(k)] = { rosters, matches, matchStats, defAwards, teamNames, notes, rosterViewConfirmed, formations, posOverrides, gkAward };
+      sessionsByDate[ensureSunday(k)] = { rosters, matches, matchStats, defAwards, teamNames, notes, rosterViewConfirmed, formations, posOverrides, gkAward, hasTeamD };
     }
   } else {
     sessionsByDate[today] = emptySession();
@@ -397,7 +398,7 @@ const teamNames = (s?.teamNames && typeof s.teamNames === "object")
     if (!sess.posOverrides) sess.posOverrides = {};
   });
 
-  return { players, teamNames: globalTeamNames, sessionsByDate, sessionDate };
+  return { players, teamNames: globalTeamNames, sessionsByDate, sessionDate, ...normalizeExtras(data) };
 }
 
 function loadLocal(): PersistShape | null {
@@ -412,6 +413,7 @@ function getQueryFlag(...keys: string[]) {
 
 const pickState = (x: any) => ({
   players: x?.players, teamNames: x?.teamNames, sessionsByDate: x?.sessionsByDate, sessionDate: x?.sessionDate,
+  ...normalizeExtras(x), // cards, seasons, gkFieldProfiles, labuConfig (예전 데이터는 기본값)
 });
 
 /* ===== 데이터 유실 방지 가드 =====
@@ -438,6 +440,9 @@ function dataLossGuard(server: any, next: any): string | null {
   if (sd - nd > 1) return `경기한 날짜가 ${sd}일 → ${nd}일로 줄어듭니다`;
   if (sp > 0 && np === 0) return `선수 ${sp}명이 모두 사라집니다`;
   if (sp - np > 3) return `선수가 ${sp}명 → ${np}명으로 ${sp - np}명 줄어듭니다`;
+  const cardCount = (x: any) => Object.keys(x?.cards ?? {}).length;
+  const sc = cardCount(server), nc = cardCount(next);
+  if (sc - nc > 3) return `선수 카드 능력치가 ${sc}명 → ${nc}명으로 줄어듭니다`;
   return null;
 }
 
@@ -888,6 +893,7 @@ export default function App() {
         teamNames: globalTeamNames,
         sessionsByDate,
         sessionDate,
+        cards, seasons, gkFieldProfiles, labuConfig,
       };
       const blob = new Blob([JSON.stringify(dump, null, 2)], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
@@ -907,13 +913,18 @@ export default function App() {
     players: DEFAULT_PLAYERS.map(p => ({ id: uid(), name: p.name, active: true, pos: p.pos as any })),
     teamNames: { A: TEAM_LABELS.A, B: TEAM_LABELS.B, C: TEAM_LABELS.C, D: TEAM_LABELS.D },
     sessionsByDate: { [today]: emptySession() },
-    sessionDate: today
+    sessionDate: today,
+    ...normalizeExtras(null)
   };
 
   const [players, setPlayers] = useState<Player[]>(local0.players);
   const [globalTeamNames, setGlobalTeamNames] = useState<Record<TeamId, string>>(local0.teamNames);
   const [sessionDate, setSessionDate] = useState<string>(local0.sessionDate);
   const [sessionsByDate, setSessionsByDate] = useState<Record<string, Session>>(local0.sessionsByDate);
+  const [cards, setCards] = useState<Record<string, PlayerCardData>>(local0.cards);
+  const [seasons, setSeasons] = useState<Season[]>(local0.seasons);
+  const [gkFieldProfiles, setGkFieldProfiles] = useState<Record<string, GKFieldProfile>>(local0.gkFieldProfiles);
+  const [labuConfig, setLabuConfig] = useState<LabuConfig>(local0.labuConfig);
   // Mode flags derived from URL
   const [adminMode] = useState<boolean>(() => detectAdminFromURL());
   const [viewerMode] = useState<boolean>(() => detectViewerFromURL());
@@ -984,7 +995,7 @@ const [page, setPage] = useState<1 | 2 | 3 | 4 | 5>(2);
   const authed = adminLock.isHolder;
   const readonly = !authed;
 
-  const initialCloud = useMemo(() => ({ players, teamNames: globalTeamNames, sessionsByDate, sessionDate }), []);
+  const initialCloud = useMemo(() => ({ players, teamNames: globalTeamNames, sessionsByDate, sessionDate, cards, seasons, gkFieldProfiles, labuConfig }), []);
   const { value: cloud, setValue: setCloud, ready, status: syncStatus, lastError: syncError } =
     useRealtimeJsonState<typeof initialCloud>(initialCloud, {
       id: 1,
@@ -1001,33 +1012,61 @@ const [page, setPage] = useState<1 | 2 | 3 | 4 | 5>(2);
       ),
     });
 
+  // 내가 최근에 보낸 저장값들 — 실시간으로 되돌아온 내 저장(echo)이 그 사이의 새 변경을 덮어쓰지 않게 구분
+  const recentSentRef = useRef<string[]>([]);
+  const [syncTick, setSyncTick] = useState(0);
+  const localState = () => ({
+    players, teamNames: globalTeamNames, sessionsByDate, sessionDate: ensureSunday(sessionDate),
+    cards, seasons, gkFieldProfiles, labuConfig,
+  });
+  const pushToCloud = (s: ReturnType<typeof localState>) => {
+    recentSentRef.current = [...recentSentRef.current, stableStringify(pickState(s))].slice(-5);
+    setCloud(s);
+  };
+
+  useEffect(() => { if (!authed) recentSentRef.current = []; }, [authed]);
+
   // ── Realtime 수신 시 로컬 state 반영 (중복 제거: 이 하나만 유지)
   useEffect(() => {
     if (!ready || !cloud) return;
     const next = cloud;
-    if (JSON.stringify(pickState(next)) !== JSON.stringify(pickState({ players, teamNames: globalTeamNames, sessionsByDate, sessionDate }))) {
+    const incoming = stableStringify(pickState(next));
+    const local = localState();
+    if (incoming === stableStringify(pickState(local))) {
+      hydratedRef.current = true;
+    } else if (authed && hydratedRef.current && recentSentRef.current.includes(incoming)) {
+      // 내가 보낸 저장이 되돌아온 것: 그 뒤에 바꾼 내용이 더 새것이므로 다시 저장
+      pushToCloud(local);
+    } else {
+      recentSentRef.current = [];
+      const extras = normalizeExtras(next);
       syncLockRef.current = true;
       setPlayers(next.players);
       setGlobalTeamNames(next.teamNames);
       setSessionsByDate(next.sessionsByDate);
       setSessionDate(ensureSunday(next.sessionDate));
+      setCards(extras.cards);
+      setSeasons(extras.seasons);
+      setGkFieldProfiles(extras.gkFieldProfiles);
+      setLabuConfig(extras.labuConfig);
       // 락 시간: Supabase 왕복(~300ms) + 안전 마진 = 1500ms
-      setTimeout(() => { syncLockRef.current = false; hydratedRef.current = true; }, 1500);
-    } else {
-      hydratedRef.current = true;
+      setTimeout(() => {
+        syncLockRef.current = false; hydratedRef.current = true;
+        setSyncTick(t => t + 1); // 락 동안 바꾼 내용이 있으면 이때 저장
+      }, 1500);
     }
   }, [cloud, ready]); // eslint-disable-line
 
   // ── 로컬 state 변경 시 Supabase에 write (authed일 때만)
   useEffect(() => {
-    const s = { players, teamNames: globalTeamNames, sessionsByDate, sessionDate: ensureSunday(sessionDate) };
+    const s = localState();
     saveLocal(s);
+    if (debTimerRef.current) clearTimeout(debTimerRef.current); // 다시 불러오는 중에 예전 값이 저장되지 않게 먼저 취소
     if (!authed || !ready || !hydratedRef.current || syncLockRef.current) return;
-    if (debTimerRef.current) clearTimeout(debTimerRef.current);
     debTimerRef.current = setTimeout(() => {
-      if (JSON.stringify(pickState(cloud)) !== JSON.stringify(pickState(s))) setCloud(s);
+      if (stableStringify(pickState(cloud)) !== stableStringify(pickState(s))) pushToCloud(s);
     }, 500);
-  }, [players, globalTeamNames, sessionsByDate, sessionDate, ready, authed]); // eslint-disable-line
+  }, [players, globalTeamNames, sessionsByDate, sessionDate, cards, seasons, gkFieldProfiles, labuConfig, ready, authed, syncTick]); // eslint-disable-line
 
   useEffect(() => {
     const key = ensureSunday(sessionDate);
@@ -1975,12 +2014,6 @@ const setGkAward = (pid: string | null) => {
                 </button>
               </div>
             ))}
-          </div>
-          <div className="box" style={{ marginTop: 16 }}>
-            <h4>선수 스탯 입력</h4>
-            <FifaSection
-              players={playersSorted.map(p => ({ id: p.id, name: p.name }))}
-            />
           </div>
         </section>
       )}
