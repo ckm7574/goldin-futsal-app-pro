@@ -2,6 +2,7 @@ import {
   FIELD_KEYS, GK_KEYS, PLAY_STYLES, SKILL_LEVELS,
   type FieldStats, type GKFieldProfile, type GKStats, type LabuConfig, type PlayerCard, type Season,
 } from "./cardTypes";
+import { missingInitialCards } from "./initialCards";
 import { buildDefaultSeasons } from "./seasons";
 
 export type PersistExtras = {
@@ -26,7 +27,7 @@ function readStats(raw: any, keys: readonly string[]): Record<string, number> | 
 
 /** 새 필드가 없는 예전 데이터도 안전하게: 빠진 값은 모두 기본값 */
 export function normalizeExtras(data: any): PersistExtras {
-  const cards: Record<string, PlayerCard> = {};
+  let cards: Record<string, PlayerCard> = {};
   if (isObj(data?.cards)) {
     for (const [pid, c] of Object.entries<any>(data.cards)) {
       if (!isObj(c)) continue;
@@ -42,6 +43,9 @@ export function normalizeExtras(data: any): PersistExtras {
         styleOverride: PLAY_STYLES.includes(c.styleOverride) ? c.styleOverride : null,
       };
     }
+  } else if (Array.isArray(data?.players)) {
+    // 카드가 한 번도 저장된 적 없을 때만 초기 능력치 표로 채움
+    cards = missingInitialCards(data.players, {});
   }
 
   // 배열이 한 번이라도 저장됐으면 그대로 사용(관리자가 모두 지운 경우 포함). 저장된 적 없을 때만 기본값

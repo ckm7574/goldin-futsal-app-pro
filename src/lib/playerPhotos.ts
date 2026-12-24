@@ -13,6 +13,7 @@ import { supabase } from "./supabase";
 export const PHOTO_BUCKET = "player-photos";
 const PENDING_KEY = "goldin_photo_cleanup";
 const MAX_SIDE = 300; // 기존과 동일: 긴 변 최대 300px
+export const CARD_FACE_SIDE = 1024; // 카드용 얼굴(663×1024)은 원본 크기 유지
 
 /** 저장소 사진 주소에서 파일 이름(p/xxx.webp) 추출. 저장소 사진이 아니면 null */
 export function photoNameFromUrl(url: string | null | undefined): string | null {
@@ -24,8 +25,8 @@ export function photoNameFromUrl(url: string | null | undefined): string | null 
   return /^p\/[A-Za-z0-9_-]+\.(png|jpg|jpeg|webp)$/.test(name) ? name : null;
 }
 
-/** 기존과 같은 방식으로 줄이기: 긴 변 300px, 투명 배경 유지 (가능하면 WebP, 안 되면 PNG) */
-async function resizeForUpload(file: File): Promise<{ blob: Blob; ext: "webp" | "png"; type: string }> {
+/** 긴 변을 maxSide 이하로 줄이기, 투명 배경 유지 (가능하면 WebP, 안 되면 PNG) */
+async function resizeForUpload(file: File, maxSide: number): Promise<{ blob: Blob; ext: "webp" | "png"; type: string }> {
   const objUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -34,7 +35,7 @@ async function resizeForUpload(file: File): Promise<{ blob: Blob; ext: "webp" | 
       el.onerror = () => reject(new Error("이미지를 읽을 수 없습니다"));
       el.src = objUrl;
     });
-    const scale = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
     const w = Math.max(1, Math.round(img.width * scale));
     const h = Math.max(1, Math.round(img.height * scale));
     const canvas = document.createElement("canvas");
@@ -67,8 +68,8 @@ function explain(err: any): string {
 }
 
 /** 사진 올리기 → 공개 주소 반환 */
-export async function uploadPlayerPhoto(token: string, playerId: string, file: File): Promise<string> {
-  const { blob, ext, type } = await resizeForUpload(file);
+export async function uploadPlayerPhoto(token: string, playerId: string, file: File, maxSide = MAX_SIDE): Promise<string> {
+  const { blob, ext, type } = await resizeForUpload(file, maxSide);
   const { data, error } = await supabase.rpc("photo_upload_ticket", {
     p_token: token, p_player_id: playerId, p_ext: ext,
   });

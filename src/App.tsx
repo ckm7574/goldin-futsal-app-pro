@@ -2,9 +2,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRealtimeJsonState } from "./lib/realtimeStore";
 import { useAdminLock } from "./lib/adminLock";
-import { uploadPlayerPhoto, markPhotoForCleanup, cleanupUnusedPhotos } from "./lib/playerPhotos";
+import { CARD_FACE_SIDE, uploadPlayerPhoto, markPhotoForCleanup, cleanupUnusedPhotos } from "./lib/playerPhotos";
 import { normalizeExtras, stableStringify, type PersistExtras } from "./lib/persistExtras";
 import { UNASSIGNED_SEASON, defaultSeasonId, seasonIdFromISO, sortSeasonsDesc } from "./lib/seasons";
+import CardEditor from "./components/CardEditor";
 import SeasonManager from "./components/SeasonManager";
 import type { GKFieldProfile, LabuConfig, PlayerCard as PlayerCardData, Season } from "./lib/cardTypes";
 import {
@@ -1144,6 +1145,32 @@ const [page, setPage] = useState<1 | 2 | 3 | 4 | 5 | 7>(2);
       return { ...x, photo: null };
     }));
   }
+  // ===== 선수 카드 (능력치 · 카드용 얼굴) =====
+  const [faceBusy, setFaceBusy] = useState<Record<string, boolean>>({});
+  const saveCard = (card: PlayerCardData) => {
+    if (!readonly) setCards(prev => ({ ...prev, [card.playerId]: { ...card, faceUrl: prev[card.playerId]?.faceUrl } }));
+  };
+  function setCardFace(playerId: string, faceUrl: string | undefined) {
+    const isGK = players.find(p => p.id === playerId)?.pos === "GK";
+    setCards(prev => {
+      const base = prev[playerId] ?? { playerId, kind: isGK ? "gk" : "field", ovr: 0, styleOverride: null };
+      markPhotoForCleanup(base.faceUrl);
+      return { ...prev, [playerId]: { ...base, faceUrl } };
+    });
+  }
+  async function changeCardFace(playerId: string, file: File) {
+    const token = adminLock.getToken();
+    if (readonly || !token) return alert("관리자 모드에서만 사진을 바꿀 수 있습니다.");
+    if (faceBusy[playerId]) return;
+    setFaceBusy(b => ({ ...b, [playerId]: true }));
+    try {
+      setCardFace(playerId, await uploadPlayerPhoto(token, playerId, file, CARD_FACE_SIDE));
+    } catch (e: any) {
+      alert(`카드 얼굴을 올리지 못했습니다.\n${e?.message ?? e}`);
+    } finally {
+      setFaceBusy(b => ({ ...b, [playerId]: false }));
+    }
+  }
   function copyViewerLink() { const url = new URL(window.location.href); url.searchParams.set("viewer", "1"); navigator.clipboard?.writeText(url.toString()); alert("보기 전용 링크가 복사되었습니다"); }
 
   const cur: Session = useMemo(() => sessionsByDate[ensureSunday(sessionDate)] ?? emptySession(), [sessionsByDate, sessionDate]);
@@ -1909,7 +1936,7 @@ const setGkAward = (pid: string | null) => {
         </div>
       )}
 
-      {page === 1 && (
+      {page === 1 && (<>
         <section className="box">
           <h3>선수 관리</h3>
                     <AddPlayer onAdd={(nm) => addPlayer(nm)} disabled={readonly} />
@@ -1967,7 +1994,10 @@ const setGkAward = (pid: string | null) => {
             ))}
           </div>
         </section>
-      )}
+        <CardEditor players={activePlayersSorted} cards={cards} readonly={readonly} busy={faceBusy}
+          onSave={saveCard} onSeed={next => { if (!readonly) setCards(prev => ({ ...prev, ...next })); }}
+          onFace={changeCardFace} onRemoveFace={id => { if (!readonly) setCardFace(id, undefined); }} />
+      </>)}
 
       {page === 7 && (
         <SeasonManager seasons={seasons} readonly={readonly} onChange={next => { if (!readonly) setSeasons(next); }} />
@@ -3317,6 +3347,14 @@ const setGkAward = (pid: string | null) => {
         textarea { width:100%; min-height: 80px; line-height: 1.5; }
 
         .analysis h4 { margin: 0 0 8px; }
+
+        /* ===== 선수 카드 능력치 입력 ===== */
+        .card-form-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap:8px; margin:10px 0; }
+        .card-form-grid label { display:flex; flex-direction:column; gap:4px; font-size:12px; font-weight:700; color:var(--muted); }
+        .card-form-grid input { width:100%; min-width:0; text-align:center; }
+        .card-form-grid output { padding:10px 12px; text-align:center; font-size:18px; font-weight:800; color:var(--accent); }
+        .card-face-thumb { height:72px; border-radius:8px; background:var(--bg-2); }
+        .file-btn { padding:10px 12px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--elev); font-size:14px; font-weight:600; cursor:pointer; }
 
         /* ===== 포메이션 미리보기 ===== */
         .formation-card { margin-top:10px; border:1px solid var(--line); border-radius:10px; padding:8px; background:#0D1016; }
