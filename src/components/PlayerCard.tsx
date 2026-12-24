@@ -16,7 +16,7 @@ type Layout = {
   badge: { gap: number; y: number; h: number; size: number }; // OVR 오른쪽 위 (gap = OVR 과의 간격)
   name: { x: number; y: number; size: number };           // y = 글자 세로 가운데
   stats: {
-    rows: [number, number, number];                       // 각 줄 세로 가운데 (688~852 를 3등분)
+    rows: [number, number, number];                       // 각 줄 세로 가운데
     left: { value: number; label: number };               // value = 숫자 오른쪽 끝, label = 이름 왼쪽 끝
     right: { value: number; label: number };
     valueSize: number; labelSize: number;
@@ -24,28 +24,29 @@ type Layout = {
   };
 };
 const BASE: Omit<Layout, "bg"> = {
-  text: "#24202a",
-  ovr: { x: 160, y: 193, size: 106 },
-  gk: { y: 238, size: 44 },
+  text: "#1d2026",
+  ovr: { x: 160, y: 196, size: 114 },
+  gk: { y: 259, size: 47 },
   badge: { gap: 8, y: 84, h: 40, size: 32 },
-  name: { x: 331.5, y: 627, size: 44 },
+  name: { x: 331.5, y: 608, size: 55 },
   stats: {
-    rows: [715, 770, 825],
-    left: { value: 212, label: 226 },
-    right: { value: 433, label: 447 },
-    valueSize: 54, labelSize: 40,
-    divider: { x: 331.5, y1: 694, y2: 846 },
+    rows: [706, 765, 823],
+    left: { value: 176, label: 215 },
+    right: { value: 412, label: 451 },
+    valueSize: 53, labelSize: 55,
+    divider: { x: 331.5, y1: 685, y2: 857 },
   },
 };
-const LEFT_FLAG = { ovr: { ...BASE.ovr, x: 155 } }; // 국기가 왼쪽에 있는 배경
+/** 배경마다 국기 위치가 조금씩 달라 OVR 을 국기 가운데에 맞춘다 */
+const ovrAt = (x: number) => ({ ovr: { ...BASE.ovr, x } });
 export const CARD_LAYOUT: Record<Tier, Layout> = {
-  iron: { ...BASE, bg: "/cards/iron.png", text: "#F2F3F5" },
-  bronze: { ...BASE, ...LEFT_FLAG, bg: "/cards/bronze.png" },
-  silver: { ...BASE, bg: "/cards/silver.png" },
+  iron: { ...BASE, ...ovrAt(157), bg: "/cards/iron.png" },
+  bronze: { ...BASE, ...ovrAt(152), bg: "/cards/bronze.png" },
+  silver: { ...BASE, ...ovrAt(158), bg: "/cards/silver.png" },
   sapphire: { ...BASE, bg: "/cards/sapphire.png" },
-  gold: { ...BASE, ...LEFT_FLAG, bg: "/cards/gold.png", text: "#2B2112" },
-  purple: { ...BASE, bg: "/cards/purple.png" },
-  rainbow: { ...BASE, bg: "/cards/rainbow.png" },
+  gold: { ...BASE, ...ovrAt(154), bg: "/cards/gold.png", text: "#2B2112" },
+  purple: { ...BASE, ...ovrAt(157), bg: "/cards/purple.png" },
+  rainbow: { ...BASE, ...ovrAt(156), bg: "/cards/rainbow.png" },
 };
 
 /* 배경 PNG 를 못 불러왔을 때만 쓰는 임시 배경 */
@@ -116,8 +117,8 @@ export default function PlayerCard({ card, className }: { card: LiveCard; classN
       )}
 
       <g fill={L.text} fontFamily={NUM_FONT} fontWeight={700}>
-        <text x={L.ovr.x} y={L.ovr.y} fontSize={L.ovr.size} textAnchor="middle">{ovrText}</text>
-        {card.kind === "gk" && <text x={L.ovr.x} y={L.gk.y} fontSize={L.gk.size} textAnchor="middle">GK</text>}
+        <text x={L.ovr.x} y={L.ovr.y} fontSize={L.ovr.size} fontWeight={500} textAnchor="middle">{ovrText}</text>
+        {card.kind === "gk" && <text x={L.ovr.x} y={L.gk.y} fontSize={L.gk.size} fontWeight={500} textAnchor="middle">GK</text>}
         <line x1={L.stats.divider.x} x2={L.stats.divider.x} y1={L.stats.divider.y1} y2={L.stats.divider.y2}
           stroke={L.text} strokeOpacity={0.35} strokeWidth={2} />
         {cols.map((keys, c) => keys.map((k, i) => {
@@ -125,7 +126,7 @@ export default function PlayerCard({ card, className }: { card: LiveCard; classN
           return (
             <g key={k}>
               <text x={col.value} y={L.stats.rows[i]} dy=".35em" fontSize={L.stats.valueSize} textAnchor="end">{card.stats[k]}</text>
-              <text x={col.label} y={L.stats.rows[i]} dy=".35em" fontSize={L.stats.labelSize} fontWeight={600}>{k.toUpperCase()}</text>
+              <text x={col.label} y={L.stats.rows[i]} dy=".35em" fontSize={L.stats.labelSize} fontWeight={400}>{k.toUpperCase()}</text>
             </g>
           );
         }))}
