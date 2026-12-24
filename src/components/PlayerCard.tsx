@@ -75,7 +75,7 @@ export default function PlayerCard({ card, className }: { card: LiveCard; classN
   const ovrText = String(card.ovr);
   const ovrRight = L.ovr.x + (ovrText.length * L.ovr.size * 0.47) / 2; // Barlow Condensed 숫자 폭 ≈ 0.47em
   const badge = card.labu == null ? null : badgeOf(card.labu);
-  const badgeW = badge ? badge.text.length * L.badge.size * 0.56 + 22 : 0;
+  const badgeW = badge ? (badge.text.length - 1) * L.badge.size * 0.5 + L.badge.size + 24 : 0; // 기호(▲▼±)는 폭이 넓다
   const badgeX = ovrRight + L.badge.gap;
 
   return (

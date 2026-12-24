@@ -58,3 +58,9 @@ alter publication supabase_realtime add table public.futsal_state;
 - 사진은 `player-photos` 저장소에 보관하고, 기록 데이터에는 사진 주소만 저장 (저장 속도 개선)
 - 사진 올리기/지우기는 현재 관리자만 가능 (서버가 발급한 5분짜리 1회용 허가 필요)
 - 기존 base64 사진 이전: `scripts/migrate_photos_to_storage.py` (실행 방법은 파일 상단 참고)
+
+## 선수 카드
+- 배경: `public/cards/` 에 투명 PNG 7장(663×1024)을 넣습니다 — `iron, bronze, silver, sapphire, gold, purple, rainbow`. 파일이 없으면 등급 색의 임시 배경이 나옵니다
+- 글자 위치/크기/색: `src/components/PlayerCard.tsx` 의 `CARD_LAYOUT`
+- 초기 능력치 표: `src/lib/initialCards.ts`
+- 라부 규칙: `src/lib/labu/rules/` 에 파일을 추가하고 `index.ts` 목록에 등록
