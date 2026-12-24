@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PLAY_STYLES, type FieldStats, type GKStats, type PlayerCard, type PlayerLite, type PlayStyle } from "../lib/cardTypes";
 import { autoStyle, fieldOvr, hasStats, inputOvr, statKeysOf } from "../lib/cardMath";
+import { faceUrlOf } from "../lib/defaultFaces";
 import { missingInitialCards } from "../lib/initialCards";
 
 const MIN = 1, MAX = 120;
@@ -107,7 +108,7 @@ function Form({ player, card, readonly, busy, onSave, onFace, onRemoveFace }: {
       </div>
       <div className="row">
         <span className="label-strong">카드 얼굴</span>
-        {card?.faceUrl && <img src={card.faceUrl} alt="카드 얼굴" className="card-face-thumb" />}
+        {faceUrlOf(player.id, card) && <img src={faceUrlOf(player.id, card)} alt="카드 얼굴" className="card-face-thumb" />}
         {!readonly && (
           <label className="file-btn">
             {busy ? "올리는 중…" : card?.faceUrl ? "이미지 바꾸기" : "이미지 올리기"}
@@ -115,8 +116,8 @@ function Form({ player, card, readonly, busy, onSave, onFace, onRemoveFace }: {
               onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFace(player.id, f); }} />
           </label>
         )}
-        {card?.faceUrl && <button className="danger" disabled={readonly || busy} onClick={() => onRemoveFace(player.id)}>삭제</button>}
-        <span className="hint">투명 PNG, 663×1024</span>
+        {card?.faceUrl && <button className="danger" disabled={readonly || busy} onClick={() => onRemoveFace(player.id)}>올린 이미지 삭제</button>}
+        <span className="hint">투명 PNG, 663×1024 (올리지 않으면 기본 얼굴 사용)</span>
       </div>
     </div>
   );

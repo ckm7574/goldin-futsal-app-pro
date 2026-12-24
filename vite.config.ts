@@ -12,7 +12,7 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         cleanupOutdatedCaches: true,
-        globPatterns: ["**/*.{js,css,html,ico,png,svg}"],
+        globPatterns: ["**/*.{js,css,html,ico,png,svg,webp}"],
         // 선수 사진(Supabase 파일 저장소): 한 번 받으면 기기에 보관 → 다음부터 바로 표시
         // (사진 주소는 바뀔 때마다 새 이름이라 오래 보관해도 안전)
         runtimeCaching: [

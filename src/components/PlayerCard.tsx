@@ -3,7 +3,8 @@ import type { Tier } from "../lib/cardMath";
 import type { LiveCard } from "../lib/liveCard";
 
 const W = 663, H = 1024;
-const FACE_CLIP = "M212 30 L625 30 L625 560 L150 560 L150 475 L212 475 Z";
+/** 얼굴이 보이는 영역. bottom = 이름 띠 윗선 */
+const faceClip = (bottom: number) => `M212 30 L625 30 L625 ${bottom} L150 ${bottom} L150 475 L212 475 Z`;
 const NUM_FONT = "'Barlow Condensed', 'Noto Sans KR', sans-serif";
 const NAME_FONT = "'Noto Sans KR', sans-serif";
 
@@ -11,6 +12,7 @@ const NAME_FONT = "'Noto Sans KR', sans-serif";
 type Layout = {
   bg: string;
   text: string;
+  faceBottom: number;                                     // 얼굴이 끝나는 y (배경의 이름 띠 윗선)
   ovr: { x: number; y: number; size: number };            // y = 글자 아래선
   gk: { y: number; size: number };                        // OVR 아래 "GK"
   badge: { gap: number; y: number; h: number; size: number }; // OVR 오른쪽 위 (gap = OVR 과의 간격)
@@ -25,6 +27,7 @@ type Layout = {
 };
 const BASE: Omit<Layout, "bg"> = {
   text: "#1d2026",
+  faceBottom: 560,
   ovr: { x: 160, y: 196, size: 114 },
   gk: { y: 259, size: 47 },
   badge: { gap: 8, y: 84, h: 40, size: 32 },
@@ -40,13 +43,13 @@ const BASE: Omit<Layout, "bg"> = {
 /** 배경마다 국기 위치가 조금씩 달라 OVR 을 국기 가운데에 맞춘다 */
 const ovrAt = (x: number) => ({ ovr: { ...BASE.ovr, x } });
 export const CARD_LAYOUT: Record<Tier, Layout> = {
-  iron: { ...BASE, ...ovrAt(157), bg: "/cards/iron.png" },
-  bronze: { ...BASE, ...ovrAt(152), bg: "/cards/bronze.png" },
+  iron: { ...BASE, ...ovrAt(157), faceBottom: 557, bg: "/cards/iron.png" },
+  bronze: { ...BASE, ...ovrAt(152), faceBottom: 565, bg: "/cards/bronze.png" },
   silver: { ...BASE, ...ovrAt(158), bg: "/cards/silver.png" },
   sapphire: { ...BASE, bg: "/cards/sapphire.png" },
-  gold: { ...BASE, ...ovrAt(154), bg: "/cards/gold.png", text: "#2B2112" },
-  purple: { ...BASE, ...ovrAt(157), bg: "/cards/purple.png" },
-  rainbow: { ...BASE, ...ovrAt(156), bg: "/cards/rainbow.png" },
+  gold: { ...BASE, ...ovrAt(154), faceBottom: 564, bg: "/cards/gold.png", text: "#2B2112" },
+  purple: { ...BASE, ...ovrAt(157), faceBottom: 563, bg: "/cards/purple.png" },
+  rainbow: { ...BASE, ...ovrAt(156), faceBottom: 563, bg: "/cards/rainbow.png" },
 };
 
 /* 배경 PNG 를 못 불러왔을 때만 쓰는 임시 배경 */
@@ -83,7 +86,7 @@ export default function PlayerCard({ card, className }: { card: LiveCard; classN
     <svg viewBox={`0 0 ${W} ${H}`} className={`pcard ${className ?? ""}`} role="img"
       aria-label={`${card.name} OVR ${card.ovr}`} data-tier={card.tier}>
       <defs>
-        <clipPath id={`${id}f`}><path d={FACE_CLIP} /></clipPath>
+        <clipPath id={`${id}f`}><path d={faceClip(L.faceBottom)} /></clipPath>
         {noBg && (
           <linearGradient id={`${id}b`} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor={FALLBACK_FILL[card.tier][0]} />

@@ -1,5 +1,6 @@
 import type { LabuConfig, PlayerCard, PlayerLite, PlayStyle } from "./cardTypes";
 import { hasStats, inputOvr, statKeysOf, styleOf, tierOf, type Tier } from "./cardMath";
+import { faceUrlOf } from "./defaultFaces";
 import { isLabuOn } from "./labu/engine";
 import type { PlayerLabuTimeline } from "./labu/types";
 
@@ -36,7 +37,7 @@ export function makeGetLiveCard(
       playerId, name: p.name, kind: p.pos === "GK" ? "gk" : "field",
       stats: Object.fromEntries(statKeysOf(p.pos).map(k => [k, raw[k] + add])),
       ovr, tier: tierOf(ovr), labu: on ? t?.labu ?? 0 : null,
-      style: styleOf(card), faceUrl: card.faceUrl,
+      style: styleOf(card), faceUrl: faceUrlOf(playerId, card),
     };
   };
 }
