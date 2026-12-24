@@ -7,7 +7,8 @@ import { normalizeExtras, stableStringify, type PersistExtras } from "./lib/pers
 import { UNASSIGNED_SEASON, defaultSeasonId, seasonIdFromISO, sortSeasonsDesc } from "./lib/seasons";
 import CardEditor from "./components/CardEditor";
 import LabuSettings from "./components/LabuSettings";
-import { computeLabu } from "./lib/labu/engine";
+import { CardGallery, CardModal, PlayerCardInfo } from "./components/CardViews";
+import { computeLabu, isLabuOn } from "./lib/labu/engine";
 import { makeGetLiveCard } from "./lib/liveCard";
 import SeasonManager from "./components/SeasonManager";
 import type { GKFieldProfile, LabuConfig, PlayerCard as PlayerCardData, Season } from "./lib/cardTypes";
@@ -551,7 +552,7 @@ function initials(name: string) {
 
 
 function FormationPreview({
-  team, roster, players, teamName, formation, color, posOf
+  team, roster, players, teamName, formation, color, posOf, onPlayerClick
 }: {
   team: TeamId;
   roster: string[];
@@ -560,6 +561,7 @@ function FormationPreview({
   formation: FormationKey;
   color: "red" | "yellow" | "green" | "white";
   posOf: (pid: string) => Player["pos"];
+  onPlayerClick?: (pid: string) => void; // 확정된 팀에서만 전달
 }) {
   const gkIds = roster.filter(id => posOf(id) === "GK");
   const singleGK = gkIds.length === 1 ? gkIds[0] : null;
@@ -611,7 +613,10 @@ function FormationPreview({
     const displayName = name || (isGK ? "GK" : "용병");
 
     return (
-      <g transform={`translate(${cx}, ${cy})`}>
+      <g transform={`translate(${cx}, ${cy})`}
+        data-pid={pid ?? undefined}
+        onClick={player && onPlayerClick ? () => onPlayerClick(player.id) : undefined}
+        style={player && onPlayerClick ? { cursor: "pointer" } : undefined}>
         <defs>
           {/* 유니폼: 목~겨드랑이까지만 보이게 clip */}
           <clipPath id={jClipId}>
@@ -906,7 +911,7 @@ export default function App() {
 
   
   // (레거시 app_state 자동 하이드레이션 제거: 오래된 데이터가 최신 기록을 덮어쓸 수 있었음)
-const [page, setPage] = useState<1 | 2 | 3 | 4 | 5 | 7>(2);
+const [page, setPage] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7>(2);
   // 팀 구성 영역 접기/펼치기 (경기 기록 편의용, 화면 표시 전용 · localStorage 저장)
   const [teamComposeHidden, setTeamComposeHidden] = useState<boolean>(() => {
     try { return localStorage.getItem("team-compose-hidden") === "1"; } catch { return false; }
@@ -1743,6 +1748,8 @@ const setGkAward = (pid: string | null) => {
   }
 
 
+  const [cardModalId, setCardModalId] = useState<string | null>(null);
+  const cardModalPlayer = players.find(p => p.id === cardModalId);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const selectedPlayerData = selectedPlayerId
     ? sortedCumulative.find(p => p.id === selectedPlayerId)
@@ -1938,6 +1945,7 @@ const setGkAward = (pid: string | null) => {
         <button className={page === 3 ? "tab active" : "tab"} onClick={() => setPage(3)}>전체 순위</button>
         <button className={page === 5 ? "tab active" : "tab"} onClick={() => setPage(5)}>랭킹 보드</button>
         <button className={page === 4 ? "tab active" : "tab"} onClick={() => setPage(4)}>선수 분석</button>
+        <button className={page === 6 ? "tab active" : "tab"} onClick={() => setPage(6)}>선수 카드</button>
         <button className={page === 7 ? "tab active" : "tab"} onClick={() => setPage(7)}>설정</button>
       </nav>
 
@@ -2011,6 +2019,8 @@ const setGkAward = (pid: string | null) => {
           onSave={saveCard} onSeed={next => { if (!readonly) setCards(prev => ({ ...prev, ...next })); }}
           onFace={changeCardFace} onRemoveFace={id => { if (!readonly) setCardFace(id, undefined); }} />
       </>)}
+
+      {page === 6 && <CardGallery players={activePlayersSorted} getLiveCard={getLiveCard} />}
 
       {page === 7 && (<>
         <SeasonManager seasons={seasons} readonly={readonly} onChange={next => { if (!readonly) setSeasons(next); }} />
@@ -2170,6 +2180,7 @@ const setGkAward = (pid: string | null) => {
                       formation={formation}
                       color={TEAM_PINNIES[tid]}
                       posOf={(pid) => posOf(pid, cur)}
+                      onPlayerClick={isConfirmed ? setCardModalId : undefined}
                     />
 
                     <div className="row">
@@ -2475,6 +2486,13 @@ const setGkAward = (pid: string | null) => {
           </select>
         </div>
 
+        {(() => {
+          const p = players.find(x => x.id === selectedPlayerId);
+          return p && page === 4 && (
+            <PlayerCardInfo player={p} getLiveCard={getLiveCard} labuOn={isLabuOn(labuConfig)} timeline={labuTimelines[p.id]} />
+          );
+        })()}
+
         {selectedPlayerData && (
           <div className="analysis">
             {/* 선수 프로필 카드 */}
@@ -2616,6 +2634,8 @@ const setGkAward = (pid: string | null) => {
           ))}
         </div>
       </section>
+
+      {cardModalPlayer && <CardModal player={cardModalPlayer} getLiveCard={getLiveCard} onClose={() => setCardModalId(null)} />}
 
       <p className="footer">© 골딘 기록앱</p>
 
@@ -3374,6 +3394,14 @@ const setGkAward = (pid: string | null) => {
 
         /* ===== 선수 카드 ===== */
         .pcard { display:block; width:100%; height:auto; isolation:isolate; }
+        .pcard-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap:12px; }
+        .pcard-empty { aspect-ratio: 663 / 1024; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; border:1px dashed var(--line); border-radius: var(--r-md); color: var(--muted); font-size:13px; }
+        .pcard-empty b { color: var(--text); font-size:16px; }
+        .pcard-modal { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,.75); }
+        .pcard-modal-body { width:min(340px, 88vw, 52vh); display:flex; flex-direction:column; gap:12px; }
+        .player-card-info { display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start; margin:12px 0; }
+        .player-card-info-card { flex:0 1 220px; }
+        .player-card-info-labu { flex:1 1 320px; min-width:0; }
         .pcard-holo { animation: pcard-holo 3.2s linear infinite; }
         @keyframes pcard-holo { from { transform: translateX(0); } to { transform: translateX(1326px); } }
         @media (prefers-reduced-motion: reduce) { .pcard-holo { animation:none; transform: translateX(663px); } }
