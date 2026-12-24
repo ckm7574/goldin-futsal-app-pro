@@ -4,6 +4,8 @@ import { useRealtimeJsonState } from "./lib/realtimeStore";
 import { useAdminLock } from "./lib/adminLock";
 import { uploadPlayerPhoto, markPhotoForCleanup, cleanupUnusedPhotos } from "./lib/playerPhotos";
 import { normalizeExtras, stableStringify, type PersistExtras } from "./lib/persistExtras";
+import { UNASSIGNED_SEASON, defaultSeasonId, seasonIdFromISO, sortSeasonsDesc } from "./lib/seasons";
+import SeasonManager from "./components/SeasonManager";
 import type { GKFieldProfile, LabuConfig, PlayerCard as PlayerCardData, Season } from "./lib/cardTypes";
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -852,37 +854,6 @@ function MatchRow({
   );
 }
 
-/* ====== 시즌 구분 (컴포넌트 밖) ====== */
-const HALF_CUTOFFS: Record<number, string> = {
-  2026: "2026-06-13", // 2026년: 6/14 부터 하반기
-};
-
-// ✅ 추가: 이 날짜부터는 "다음 해 상반기"로 취급
-const NEXT_YEAR_STARTS: Record<number, string> = {
-  2026: "2026-12-20", // 2026-12-20 부터 2027 상반기
-};
-
-function seasonIdFromISO(iso: string): string {
-  const d = String(iso).slice(0, 10); // YYYY-MM-DD만 사용
-  const y = Number(d.slice(0, 4));
-  if (!Number.isFinite(y) || y < 2000) return "";
-
-  // ✅ 추가: 다음 해 상반기 조기 시작 체크 (상/하반기 판정보다 먼저)
-  const nextStart = NEXT_YEAR_STARTS[y];
-  if (nextStart && d >= nextStart) {
-    return `${y + 1}-1`;
-  }
-
-  const cutoff = HALF_CUTOFFS[y];
-  if (cutoff) {
-    return d <= cutoff ? `${y}-1` : `${y}-2`;
-  }
-  // 커트 날짜 미지정 연도는 기존 방식(6월 이하 = 상반기)
-  const m = Number(d.slice(5, 7));
-  return m <= 6 ? `${y}-1` : `${y}-2`;
-}
-
-    
 /* ====== 메인 App ====== */
 export default function App() {
   // 데이터 내보내기(JSON)
@@ -931,7 +902,7 @@ export default function App() {
 
   
   // (레거시 app_state 자동 하이드레이션 제거: 오래된 데이터가 최신 기록을 덮어쓸 수 있었음)
-const [page, setPage] = useState<1 | 2 | 3 | 4 | 5>(2);
+const [page, setPage] = useState<1 | 2 | 3 | 4 | 5 | 7>(2);
   // 팀 구성 영역 접기/펼치기 (경기 기록 편의용, 화면 표시 전용 · localStorage 저장)
   const [teamComposeHidden, setTeamComposeHidden] = useState<boolean>(() => {
     try { return localStorage.getItem("team-compose-hidden") === "1"; } catch { return false; }
@@ -952,23 +923,15 @@ const [page, setPage] = useState<1 | 2 | 3 | 4 | 5>(2);
   // ===== 전체 순위/랭킹 보드 필터(시즌/기간) & 정렬 =====
   type StatsFilterMode = "all" | "season" | "range";
 
-  const getCurrentSeasonId = (d: Date = new Date()): string => {
-    const iso = toISO(d);
-    return seasonIdFromISO(iso);
-  };
-
   // 새로 접속/새로고침 시에는 항상 "현재 시즌"이 기본값(= 상태를 별도 저장/복원하지 않음)
   const [statsFilterMode, setStatsFilterMode] = useState<StatsFilterMode>("season");
-  const [statsSeason, setStatsSeason] = useState<string>(() => getCurrentSeasonId()); // e.g., "2025-2"
- // e.g., "2025-2"
+  const [pickedSeason, setStatsSeason] = useState<string>(""); // 비어 있으면 오늘이 속한 시즌
   const [statsRangeStart, setStatsRangeStart] = useState<string>("");
   const [statsRangeEnd, setStatsRangeEnd] = useState<string>("");
 
   type OverallSortKey = "total" | "average" | "days" | "goals" | "assists" | "cleansheets" | "def" | "teamBonus";
   const [overallSortKey, setOverallSortKey] = useState<OverallSortKey>("total");
   const [overallSortDir, setOverallSortDir] = useState<"desc" | "asc">("desc");
-
-  // seasonIdFromISO는 컴포넌트 밖에 선언됨 (TDZ 방지)
 
   const syncLockRef = useRef(false);
   const debTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1576,26 +1539,15 @@ const setGkAward = (pid: string | null) => {
   // ===== 시즌/기간 선택(전체 순위/랭킹 보드용) =====
   const allSessionKeysSorted = useMemo(() => Object.keys(sessionsByDate).sort((a, b) => a.localeCompare(b)), [sessionsByDate]);
 
+  // 최신 시즌이 위로. 어느 시즌에도 없는 날짜가 있으면 "미지정"도 선택 가능
   const availableSeasons = useMemo(() => {
-    const set = new Set<string>();
-    allSessionKeysSorted.forEach(k => {
-      const sid = seasonIdFromISO(k);
-      if (sid) set.add(sid);
-    });
-    // 최신 시즌이 위로 오도록 정렬: 연도 내 2가 1보다 최신
-    const list = Array.from(set);
-    list.sort((a, b) => {
-      const [ay, ah] = a.split("-").map(Number);
-      const [by, bh] = b.split("-").map(Number);
-      return (by - ay) || (bh - ah);
-    });
+    const list = sortSeasonsDesc(seasons).map(s => ({ id: s.id, name: s.name }));
+    if (allSessionKeysSorted.some(k => seasonIdFromISO(k, seasons) === UNASSIGNED_SEASON))
+      list.push({ id: UNASSIGNED_SEASON, name: UNASSIGNED_SEASON });
     return list;
-  }, [allSessionKeysSorted]);
-
-  useEffect(() => {
-    // 시즌 기본값: 가장 최신 시즌
-    if (!statsSeason && availableSeasons.length > 0) setStatsSeason(availableSeasons[0]);
-  }, [availableSeasons]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [seasons, allSessionKeysSorted]);
+  const statsSeason = availableSeasons.some(s => s.id === pickedSeason)
+    ? pickedSeason : defaultSeasonId(toISO(new Date()), seasons);
 
   useEffect(() => {
     // 기간 기본값: 전체 기간
@@ -1609,9 +1561,7 @@ const setGkAward = (pid: string | null) => {
   const filteredSessionEntries = useMemo(() => {
     const entries = Object.entries(sessionsByDate) as [string, Session][];
     if (statsFilterMode === "season") {
-      const sid = statsSeason || (availableSeasons[0] || "");
-      if (!sid) return entries;
-      return entries.filter(([k]) => seasonIdFromISO(k) === sid);
+      return entries.filter(([k]) => seasonIdFromISO(k, seasons) === statsSeason);
     }
     if (statsFilterMode === "range") {
       const start = statsRangeStart || (allSessionKeysSorted[0] || "0000-01-01");
@@ -1621,10 +1571,10 @@ const setGkAward = (pid: string | null) => {
       return entries.filter(([k]) => k >= s && k <= e);
     }
     return entries;
-  }, [sessionsByDate, statsFilterMode, statsSeason, statsRangeStart, statsRangeEnd, availableSeasons, allSessionKeysSorted]);
+  }, [sessionsByDate, statsFilterMode, statsSeason, statsRangeStart, statsRangeEnd, seasons, allSessionKeysSorted]);
 
   const filterLabel = useMemo(() => {
-    if (statsFilterMode === "season") return statsSeason || (availableSeasons[0] || "");
+    if (statsFilterMode === "season") return availableSeasons.find(s => s.id === statsSeason)?.name ?? statsSeason;
     if (statsFilterMode === "range") {
       const start = statsRangeStart || (allSessionKeysSorted[0] || "");
       const end = statsRangeEnd || (allSessionKeysSorted[allSessionKeysSorted.length - 1] || "");
@@ -1948,6 +1898,7 @@ const setGkAward = (pid: string | null) => {
         <button className={page === 3 ? "tab active" : "tab"} onClick={() => setPage(3)}>전체 순위</button>
         <button className={page === 5 ? "tab active" : "tab"} onClick={() => setPage(5)}>랭킹 보드</button>
         <button className={page === 4 ? "tab active" : "tab"} onClick={() => setPage(4)}>선수 분석</button>
+        <button className={page === 7 ? "tab active" : "tab"} onClick={() => setPage(7)}>설정</button>
       </nav>
 
       {page === 2 && (
@@ -2016,6 +1967,10 @@ const setGkAward = (pid: string | null) => {
             ))}
           </div>
         </section>
+      )}
+
+      {page === 7 && (
+        <SeasonManager seasons={seasons} readonly={readonly} onChange={next => { if (!readonly) setSeasons(next); }} />
       )}
 
       {page === 2 && (
@@ -2323,12 +2278,12 @@ const setGkAward = (pid: string | null) => {
           {statsFilterMode === "season" && (
             <>
               <span className="subtle">시즌:</span>
-              <select value={statsSeason || ""} onChange={e => setStatsSeason(e.target.value)} style={{ minWidth: 140 }}>
+              <select value={statsSeason} onChange={e => setStatsSeason(e.target.value)} style={{ minWidth: 140 }}>
                 {availableSeasons.map(s => (
-                  <option key={s} value={s}>{s}</option>
+                  <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
-              <span className="hint">예) 2025-2 = 2025년 7~12월</span>
+              <span className="hint">{(() => { const s = seasons.find(x => x.id === statsSeason); return s ? `${s.start} ~ ${s.end}` : ""; })()}</span>
             </>
           )}
 
@@ -2551,9 +2506,9 @@ const setGkAward = (pid: string | null) => {
           {statsFilterMode === "season" && (
             <>
               <span className="subtle">시즌:</span>
-              <select value={statsSeason || ""} onChange={e => setStatsSeason(e.target.value)} style={{ minWidth: 140 }}>
+              <select value={statsSeason} onChange={e => setStatsSeason(e.target.value)} style={{ minWidth: 140 }}>
                 {availableSeasons.map(s => (
-                  <option key={s} value={s}>{s}</option>
+                  <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
             </>
