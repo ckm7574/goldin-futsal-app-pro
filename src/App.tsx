@@ -607,6 +607,7 @@ function FormationPreview({
   const gkIds = roster.filter(pid => posOf(pid) === "GK");
   const singleGK = gkIds.length === 1 ? gkIds[0] : null;
   const fields = roster.filter(pid => posOf(pid) !== "GK");
+  const hasAnyone = roster.some(pid => players.some(p => p.id === pid));
 
   const formationUsed: FormationKey = fields.length >= 6 ? "2-2-2" : formation;
   const mode = singleGK ? "withGk" : "noGk";
@@ -713,7 +714,8 @@ function FormationPreview({
           <rect x="52" y="242" width="96" height="36" />
         </g>
 
-        {fieldPts.map((pt, i) => node(fields[i] ?? null, pt, i + 1))}
+        {/* 한 명도 고르지 않은 팀은 비워 두고, 한 명이라도 고르면 남는 자리를 용병으로 채운다 */}
+        {hasAnyone && fieldPts.map((pt, i) => node(fields[i] ?? null, pt, i + 1))}
         {/* GK는 팀에 1명일 때만 (진영 고정이면 표시하지 않음) */}
         {singleGK && node(singleGK, GK_POINT, 0)}
       </svg>
