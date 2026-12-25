@@ -69,7 +69,10 @@ function badgeOf(labu: number) {
   return { text: "±0", fill: "#7B7F88" };
 }
 
-export default function PlayerCard({ card, className }: { card: LiveCard; className?: string }) {
+/** x·y·width·height 는 다른 SVG 안에 넣을 때만 쓴다. 없으면 부모 너비에 맞춘다(.pcard) */
+type Props = { card: LiveCard; className?: string; x?: number; y?: number; width?: number; height?: number };
+
+export default function PlayerCard({ card, className, x, y, width, height }: Props) {
   const id = useId().replace(/:/g, "");
   const L = CARD_LAYOUT[card.tier];
   const [failedBg, setFailedBg] = useState<string | null>(null);
@@ -83,7 +86,8 @@ export default function PlayerCard({ card, className }: { card: LiveCard; classN
   const badgeX = ovrRight + L.badge.gap;
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className={`pcard ${className ?? ""}`} role="img"
+    <svg viewBox={`0 0 ${W} ${H}`} x={x} y={y} width={width} height={height}
+      className={`${width == null ? "pcard" : "pcard-sized"} ${className ?? ""}`} role="img"
       aria-label={`${card.name} OVR ${card.ovr}`} data-tier={card.tier}>
       <defs>
         <clipPath id={`${id}f`}><path d={faceClip(L.faceBottom)} /></clipPath>

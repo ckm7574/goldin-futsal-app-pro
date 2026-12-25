@@ -1,5 +1,5 @@
 /* App.tsx — 팀별 조끼 색 포메이션 미리보기 + 랭킹 보드 개선 포함 */
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRealtimeJsonState } from "./lib/realtimeStore";
 import { useAdminLock } from "./lib/adminLock";
 import { CARD_FACE_SIDE, uploadPlayerPhoto, markPhotoForCleanup, cleanupUnusedPhotos } from "./lib/playerPhotos";
@@ -9,7 +9,9 @@ import CardEditor from "./components/CardEditor";
 import LabuSettings from "./components/LabuSettings";
 import { CardGallery, CardModal, PlayerCardInfo } from "./components/CardViews";
 import { computeLabu, isLabuOn } from "./lib/labu/engine";
-import { makeGetLiveCard } from "./lib/liveCard";
+import { makeGetLiveCard, type GetLiveCard } from "./lib/liveCard";
+import { faceUrlOf } from "./lib/defaultFaces";
+import PlayerCard from "./components/PlayerCard";
 import TeamBuilder, { type TeamBuildResult } from "./components/TeamBuilder";
 import SeasonManager from "./components/SeasonManager";
 import type { GKFieldProfile, LabuConfig, PlayerCard as PlayerCardData, Season } from "./lib/cardTypes";
@@ -18,16 +20,6 @@ import {
   RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
   LineChart, Line, CartesianGrid
 } from "recharts";
-
-// ---- Uniform SVG icon (round neck) ----
-const UniformIcon: React.FC<{ fill: string; size: number; stroke?: string }> = ({ fill, size, stroke = "#111" }) => (
-  <svg viewBox="0 0 100 100" x={-(size*1.25)/2} y={-(size)/2} width={size * 1.25} height={size} aria-hidden>
-    <path d="M8 26 L28 12 L42 20 L58 20 L72 12 L92 26 L84 38 L72 32 L72 90 L28 90 L28 32 L16 38 Z"
-          fill={fill} stroke={stroke} strokeWidth="2" />
-    <circle cx="50" cy="22" r="6" fill="#111" />
-  </svg>
-);
-const tail3 = (name: string) => name.slice(Math.max(0, name.length - 3));
 
 function getActiveTeamsSafe(maybeCur?: any): TeamId[] {
   const enabled = !!(maybeCur && typeof maybeCur === "object" && "hasTeamD" in maybeCur && maybeCur.hasTeamD);
@@ -552,141 +544,150 @@ function initials(name: string) {
 }
 
 
+type PinnieColor = "red" | "yellow" | "green" | "white";
+
+/** 조끼 색별 경기장 색 */
+const PITCH_COLORS: Record<PinnieColor, { top: string; bottom: string; stripe: string; line: string; text: string; textStroke: string }> = {
+  red:    { top: "#B83227", bottom: "#8E2219", stripe: "rgba(255,255,255,.06)", line: "rgba(255,255,255,.75)", text: "#fff",    textStroke: "rgba(0,0,0,.75)" },
+  yellow: { top: "#E2B714", bottom: "#B8920A", stripe: "rgba(255,255,255,.08)", line: "rgba(255,255,255,.85)", text: "#1a1a1a", textStroke: "rgba(255,255,255,.8)" },
+  green:  { top: "#2E8B3E", bottom: "#1E6A2C", stripe: "rgba(255,255,255,.06)", line: "rgba(255,255,255,.75)", text: "#fff",    textStroke: "rgba(0,0,0,.75)" },
+  white:  { top: "#ECEEF1", bottom: "#C9CED6", stripe: "rgba(0,0,0,.04)",       line: "rgba(30,35,45,.55)",    text: "#1a1a1a", textStroke: "rgba(255,255,255,.9)" },
+};
+
+/** 미리보기 전용 위치 (얼굴·카드 모드 공통, [0] = GK). 줄 간격이 최소 66이라 카드(높이 62)도 겹치지 않는다 */
+const PREVIEW_POINTS: Record<FormationKey, { x: number; y: number }[]> = {
+  "1-2-1": [{ x: 100, y: 244 }, { x: 100, y: 174 }, { x: 55, y: 104 }, { x: 145, y: 104 }, { x: 100, y: 38 }],
+  "2-2":   [{ x: 100, y: 244 }, { x: 55, y: 170 }, { x: 145, y: 170 }, { x: 55, y: 80 }, { x: 145, y: 80 }],
+  "3-1":   [{ x: 100, y: 244 }, { x: 35, y: 170 }, { x: 100, y: 170 }, { x: 165, y: 170 }, { x: 100, y: 70 }],
+  "2-2-1": [{ x: 100, y: 244 }, { x: 55, y: 174 }, { x: 145, y: 174 }, { x: 55, y: 104 }, { x: 145, y: 104 }, { x: 100, y: 38 }],
+  "2-2-2": [{ x: 100, y: 244 }, { x: 55, y: 174 }, { x: 145, y: 174 }, { x: 55, y: 104 }, { x: 145, y: 104 }, { x: 55, y: 38 }, { x: 145, y: 38 }],
+};
+
+const PITCH = { x: 2, y: 2, w: 196, h: 276, stripes: 7 };
+const FACE = { w: 42, h: 47, bottom: 12 };   // 얼굴 표시 크기, 아래끝 = cy + bottom
+const PHOTO_R = 15;                          // 얼굴이 없을 때 쓰는 원의 반지름
+const MINI_CARD = { w: 40, h: 62 };
+
 function FormationPreview({
-  team, roster, players, teamName, formation, color, posOf, onPlayerClick
+  team, roster, players, cards, teamName, formation, color, posOf, getLiveCard, showCards, sharedGkIds, onPlayerClick
 }: {
   team: TeamId;
   roster: string[];
   players: Player[];
+  cards: Record<string, PlayerCardData>;
   teamName: string;
   formation: FormationKey;
-  color: "red" | "yellow" | "green" | "white";
+  color: PinnieColor;
   posOf: (pid: string) => Player["pos"];
+  getLiveCard: GetLiveCard;
+  showCards: boolean;
+  sharedGkIds: Set<string>;              // 여러 팀 명단에 함께 있는 GK (팀 평균에서 제외)
   onPlayerClick?: (pid: string) => void; // 확정된 팀에서만 전달
 }) {
-  const gkIds = roster.filter(id => posOf(id) === "GK");
+  const id = useId().replace(/:/g, "");
+  const gkIds = roster.filter(pid => posOf(pid) === "GK");
   const singleGK = gkIds.length === 1 ? gkIds[0] : null;
-  const fields   = roster.filter(id => posOf(id) !== "GK");
+  const fields = roster.filter(pid => posOf(pid) !== "GK");
 
   const formationUsed: FormationKey = fields.length >= 6 ? "2-2-2" : formation;
-  const pts         = FORMATION_POINTS[formationUsed];
-  const coordsFields = pts.slice(1);          // [0] = GK 슬롯
-  const chosenFields = fields.slice(0, coordsFields.length);
+  const [gkPt, ...fieldPts] = PREVIEW_POINTS[formationUsed] ?? PREVIEW_POINTS["1-2-1"];
 
   const ringColor =
     color === "red"    ? "#E74C3C" :
     color === "yellow" ? "#F1C40F" :
     color === "green"  ? "#4CAF50" : "#EAEAEA";
-  const labelColor = (color === "white") ? "#1a1a1a" : "#ffffff";
-  const labelStroke = (color === "white") ? "#ffffff" : "black";
+  const C = PITCH_COLORS[color];
+  const stripeH = PITCH.h / PITCH.stripes;
 
-  const jerseyFill =
-    color === "red"    ? "var(--jersey-red)"    :
-    color === "yellow" ? "var(--jersey-yellow)" :
-    color === "green"  ? "var(--jersey-green)"  : "var(--jersey-white)";
+  const ovrs = roster.filter(pid => !sharedGkIds.has(pid)).flatMap(pid => getLiveCard(pid)?.ovr ?? []);
+  const avgOvr = ovrs.length ? Math.round(ovrs.reduce((a, b) => a + b, 0) / ovrs.length) : null;
 
-  // ── UniformIcon 치수 분석 (viewBox 0 0 100 100, size=UH) ──
-  // SVG 내부 좌표 → 렌더 좌표 변환: renderY = (svgY/100 - 0.5) * UH
-  // 목(neck)  svgY≈22  → renderY = (22/100 - 0.5)*UH = -0.28*UH
-  // 겨드랑이  svgY≈57  → renderY = (57/100 - 0.5)*UH = +0.07*UH
-  // 유니폼 하단 svgY≈90 → renderY = (90/100 - 0.5)*UH = +0.40*UH
-  const UH = 56;                   // 유니폼 렌더 높이
-  const NECK_Y   = -0.35 * UH;    // 목 위치 y (살짝 위로)
-  const ARMPIT_Y =  0.07 * UH;    // 겨드랑이 위치 y
-  const NAME_Y   =  (NECK_Y + ARMPIT_Y) / 2 + UH * 0.08; // 유니폼 중간~하단 (이름 위치)
+  const label = (text: string, y: number, size = 10) => (
+    <text x={0} y={y} dominantBaseline="middle" textAnchor="middle" fill={C.text} fontSize={size} fontWeight={800}
+      stroke={C.textStroke} strokeWidth={size / 4} strokeLinejoin="round" paintOrder="stroke" style={{ fontFamily: "inherit" }}>{text}</text>
+  );
 
-  // 유니폼 clip: 상단(목)부터 겨드랑이까지만
-  const jerseyClipId = `jersey-clip-${color}`;
+  /** 얼굴 → 선수 사진 → 이름 첫 글자 순서로 보여 준다 */
+  const face = (player: Player, clipId: string) => {
+    const url = faceUrlOf(player.id, cards[player.id]);
+    if (url) return (
+      <svg x={-FACE.w / 2} y={FACE.bottom - FACE.h} width={FACE.w} height={FACE.h}
+        viewBox="150 30 475 530" preserveAspectRatio="xMidYMax meet">
+        <image href={url} width={663} height={1024} />
+      </svg>
+    );
+    const cy = FACE.bottom - PHOTO_R;
+    return (<>
+      <circle cx={0} cy={cy} r={PHOTO_R} fill="rgba(0,0,0,.25)" />
+      {player.photo ? (<>
+        <clipPath id={clipId}><circle cx={0} cy={cy} r={PHOTO_R} /></clipPath>
+        <image href={player.photo} x={-PHOTO_R} y={cy - PHOTO_R} width={PHOTO_R * 2} height={PHOTO_R * 2}
+          preserveAspectRatio="xMidYMid slice" clipPath={`url(#${clipId})`} />
+      </>) : label(initials(player.name), cy)}
+    </>);
+  };
 
-  // 사진: 하단이 유니폼 목 위치보다 OVERLAP만큼 아래로 내려와 살짝 겹침
-  const OVERLAP = UH * 0.08;       // 유니폼 목과 사진 하단 겹침량
-  const PW = UH * 1.1;            // 사진 너비
-  const PH = UH * 1.1;            // 사진 높이
-  const PX = -PW / 2;
-  const PY = NECK_Y - PH + OVERLAP; // 사진 하단이 넥에 살짝 겹침
-
-  const PlayerNode = ({ pid, cx, cy, isGK = false }: { pid: string | null; cx: number; cy: number; isGK?: boolean }) => {
-    const player = pid ? players.find(p => p.id === pid) : null;
-    const name   = player?.name || "";
-    const photo  = player?.photo || null;
-    const label  = pid ? tail3(name) : (isGK ? "GK" : "용병");
-    const jClipId = `${jerseyClipId}-${cx}-${cy}`;
-    const displayName = name || (isGK ? "GK" : "용병");
-
+  const node = (pid: string | null, { x, y }: { x: number; y: number }, slot: number) => {
+    const player = pid ? players.find(p => p.id === pid) : undefined;
+    if (!player) return (
+      <g key={slot} transform={`translate(${x}, ${y})`}>
+        <circle cx={0} cy={FACE.bottom - PHOTO_R} r={PHOTO_R} fill="none" stroke={C.line} strokeWidth={1.2} strokeDasharray="3 3" />
+        {label("용병", 21)}
+      </g>
+    );
+    const card = showCards ? getLiveCard(player.id) : null;
     return (
-      <g transform={`translate(${cx}, ${cy})`}
-        data-pid={pid ?? undefined}
-        onClick={player && onPlayerClick ? () => onPlayerClick(player.id) : undefined}
-        style={player && onPlayerClick ? { cursor: "pointer" } : undefined}>
-        <defs>
-          {/* 유니폼: 목~겨드랑이까지만 보이게 clip */}
-          <clipPath id={jClipId}>
-            <rect
-              x={-UH * 0.7} y={NECK_Y}
-              width={UH * 1.4} height={ARMPIT_Y - NECK_Y}
-            />
-          </clipPath>
-        </defs>
-
-        {/* ① 팀 색 유니폼 (목~겨드랑이만 clip해서 표시) */}
-        <g clipPath={`url(#${jClipId})`}>
-          <UniformIcon fill={jerseyFill} size={UH} stroke="#0a0b0f" />
-        </g>
-
-        {/* ② 사진 (있을 때만) */}
-        {photo && (
-          <image
-            href={photo}
-            x={PX} y={PY}
-            width={PW} height={PH}
-            preserveAspectRatio="xMidYMid meet"
-          />
-        )}
-
-        {/* ③ 이름/용병/GK — 유니폼 안, 유니폼 색에 따라 대비되는 글씨색 */}
-        <text
-          x={0} y={NAME_Y}
-          dominantBaseline="middle" textAnchor="middle"
-          fill={labelColor}
-          fontSize="10" fontWeight="800"
-          stroke={labelStroke} strokeWidth="2"
-          paintOrder="stroke"
-          style={{ fontFamily: "inherit" }}
-        >{displayName}</text>
+      <g key={slot} transform={`translate(${x}, ${y})`} data-pid={player.id}
+        onClick={onPlayerClick ? () => onPlayerClick(player.id) : undefined}
+        style={onPlayerClick ? { cursor: "pointer" } : undefined}>
+        {card ? (
+          <PlayerCard card={card} x={-MINI_CARD.w / 2} y={-MINI_CARD.h / 2} width={MINI_CARD.w} height={MINI_CARD.h} />
+        ) : (<>
+          <ellipse cx={0} cy={FACE.bottom} rx={15} ry={3.5} fill="rgba(0,0,0,.25)" />
+          {face(player, `${id}p${slot}`)}
+          {label(player.name, 21)}
+          {showCards && label("능력치 미입력", 30, 7)}
+        </>)}
       </g>
     );
   };
 
-  const gkPt = pts[0];
   return (
     <div className="formation-card">
-      <div className="formation-title" style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
+      <div className="formation-title">
         <span>
           {teamName}
           <span className="subtle"> ({team}) · {formation}</span>
           <span style={{ display:"inline-block", width:10, height:10, borderRadius:3, background:ringColor, marginLeft:7, verticalAlign:"middle", opacity:.9 }} />
         </span>
+        {avgOvr != null && <span className="formation-ovr">평균 OVR <b>{avgOvr}</b></span>}
       </div>
       <svg viewBox="0 0 200 280" className="pitch">
-        {/* 피치 배경 */}
-        <rect x="2" y="2" width="196" height="276" rx="6" fill="#0a1a0a" />
-        <rect x="2" y="2" width="196" height="276" rx="6" fill="none" stroke="#2a3a2a" strokeWidth="1.2" />
-        {/* 센터라인 */}
-        <line x1="2" y1="140" x2="198" y2="140" stroke="#2a3a2a" strokeWidth="1" />
-        {/* 센터서클 */}
-        <circle cx="100" cy="140" r="22" fill="none" stroke="#2a3a2a" strokeWidth="1" />
-        {/* 어택 박스 (상단) */}
-        <rect x="52" y="2"  width="96" height="36" fill="none" stroke="#2a3a2a" strokeWidth="1" />
-        {/* 디펜스 박스 (하단) */}
-        <rect x="52" y="242" width="96" height="36" fill="none" stroke="#2a3a2a" strokeWidth="1" />
+        <defs>
+          <linearGradient id={`${id}g`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor={C.top} />
+            <stop offset="1" stopColor={C.bottom} />
+          </linearGradient>
+          <clipPath id={`${id}c`}><rect x={PITCH.x} y={PITCH.y} width={PITCH.w} height={PITCH.h} rx={6} /></clipPath>
+        </defs>
+        {/* 잔디: 그라디언트 + 띠 7개를 번갈아 (홀수 번째만 밝게) */}
+        <g clipPath={`url(#${id}c)`}>
+          <rect x={PITCH.x} y={PITCH.y} width={PITCH.w} height={PITCH.h} fill={`url(#${id}g)`} />
+          {Array.from({ length: PITCH.stripes }, (_, i) => (
+            <rect key={i} x={PITCH.x} y={PITCH.y + i * stripeH} width={PITCH.w} height={stripeH} fill={i % 2 === 0 ? C.stripe : "none"} />
+          ))}
+        </g>
+        <g fill="none" stroke={C.line} strokeWidth={1}>
+          <rect x="2" y="2" width="196" height="276" rx="6" strokeWidth={1.2} />
+          <line x1="2" y1="140" x2="198" y2="140" />
+          <circle cx="100" cy="140" r="22" />
+          <rect x="52" y="2" width="96" height="36" />
+          <rect x="52" y="242" width="96" height="36" />
+        </g>
 
-        {/* 필드 선수 */}
-        {coordsFields.map((pt, i) => (
-          <PlayerNode key={i} pid={chosenFields[i] ?? null} cx={pt.x} cy={pt.y} />
-        ))}
-
-        {/* GK — 골키퍼가 선택된 경우에만 유니폼 표시 */}
-        {singleGK && <PlayerNode pid={singleGK} cx={gkPt.x} cy={gkPt.y} isGK />}
+        {fieldPts.map((pt, i) => node(fields[i] ?? null, pt, i + 1))}
+        {/* GK는 팀에 1명일 때만 (진영 고정이면 표시하지 않음) */}
+        {singleGK && node(singleGK, gkPt, 0)}
       </svg>
     </div>
   );
@@ -917,6 +918,14 @@ const [page, setPage] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8>(2);
   const [teamComposeHidden, setTeamComposeHidden] = useState<boolean>(() => {
     try { return localStorage.getItem("team-compose-hidden") === "1"; } catch { return false; }
   });
+  // 포메이션을 카드로 보기 — 기기별 보기 설정이라 서버에 저장하지 않는다
+  const [formationCardView, setFormationCardView] = useState<boolean>(() => {
+    try { return localStorage.getItem("formation-card-view") === "1"; } catch { return false; }
+  });
+  const changeFormationCardView = (on: boolean) => {
+    setFormationCardView(on);
+    try { localStorage.setItem("formation-card-view", on ? "1" : "0"); } catch {}
+  };
   const toggleTeamCompose = () => setTeamComposeHidden(prev => {
     const next = !prev;
     try { localStorage.setItem("team-compose-hidden", next ? "1" : "0"); } catch {}
@@ -1612,6 +1621,12 @@ const setGkAward = (pid: string | null) => {
     return hidden;
   }, [cur, players]);
 
+  // 여러 팀 명단에 함께 들어 있는 GK(진영 고정) — 포메이션 제목의 팀 평균 OVR 에서 제외
+  const sharedGkIds = useMemo(() => {
+    const all = TEAM_IDS.flatMap(t => [...new Set(asArray<string>(cur.rosters?.[t], []))]);
+    return new Set(all.filter((pid, i) => all.indexOf(pid) !== i && posOf(pid, cur) === "GK"));
+  }, [cur, players]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ===== 시즌/기간 선택(전체 순위/랭킹 보드용) =====
   const allSessionKeysSorted = useMemo(() => Object.keys(sessionsByDate).sort((a, b) => a.localeCompare(b)), [sessionsByDate]);
 
@@ -2083,6 +2098,10 @@ const setGkAward = (pid: string | null) => {
               >
                 {teamComposeHidden ? "▸ 팀 구성 보기" : "▾ 팀 구성 숨기기"}
               </button>
+              <label className="card-view-toggle">
+                <input type="checkbox" checked={formationCardView} onChange={e => changeFormationCardView(e.target.checked)} />
+                카드로 보기
+              </label>
             {!cur?.hasTeamD && !teamComposeHidden && (
               <button className="btn add-team" onClick={() => {
                 if (readonly) return;
@@ -2220,7 +2239,11 @@ const setGkAward = (pid: string | null) => {
                       teamName={effectiveTeamNames[tid]}
                       formation={formation}
                       color={TEAM_PINNIES[tid]}
+                      cards={cards}
                       posOf={(pid) => posOf(pid, cur)}
+                      getLiveCard={getLiveCard}
+                      showCards={formationCardView}
+                      sharedGkIds={sharedGkIds}
                       onPlayerClick={isConfirmed ? setCardModalId : undefined}
                     />
 
@@ -2721,13 +2744,6 @@ const setGkAward = (pid: string | null) => {
           /* safe areas */
           --sat:env(safe-area-inset-top, 0px);
           --sab:env(safe-area-inset-bottom, 0px);
-
-          /* 조끼 색상 */
-          --jersey-red:#E74C3C;
-          --jersey-yellow:#F1C40F;
-          --jersey-green:#4CAF50;
-          --jersey-white:#EAEAEA;
-          --jersey-stroke:#0a0b0f;
         }
 
         /* ========================================================
@@ -3280,6 +3296,8 @@ const setGkAward = (pid: string | null) => {
           .team-compose-head .toggle-compose:hover { border-color: var(--muted-2); color: var(--text); }
         }
         .team-compose-head .toggle-compose:active { transform: scale(.97); }
+        .card-view-toggle { display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600; cursor:pointer; user-select:none; }
+        .card-view-toggle input { width:18px; height:18px; margin:0; }
         .compose-collapsed-hint {
           margin-top: 2px; padding: 12px 14px;
           border: 1px dashed var(--line); border-radius: var(--r-md, 14px);
@@ -3447,6 +3465,7 @@ const setGkAward = (pid: string | null) => {
 
         /* ===== 선수 카드 ===== */
         .pcard { display:block; width:100%; height:auto; isolation:isolate; }
+        .pcard-sized { isolation:isolate; }
         .pcard-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap:12px; }
         .pcard-empty { aspect-ratio: 663 / 1024; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; border:1px dashed var(--line); border-radius: var(--r-md); color: var(--muted); font-size:13px; }
         .pcard-empty b { color: var(--text); font-size:16px; }
@@ -3461,7 +3480,9 @@ const setGkAward = (pid: string | null) => {
 
         /* ===== 포메이션 미리보기 ===== */
         .formation-card { margin-top:10px; border:1px solid var(--line); border-radius:10px; padding:8px; background:#0D1016; }
-        .formation-title { font-weight:700; margin-bottom:6px; font-size:13px; }
+        .formation-title { display:flex; align-items:center; justify-content:space-between; gap:8px; font-weight:700; margin-bottom:6px; font-size:13px; }
+        .formation-ovr { flex:0 0 auto; font-size:12px; color:var(--muted); white-space:nowrap; }
+        .formation-ovr b { color:var(--accent); font-size:14px; }
         .pitch { width:100%; height:auto; display:block; border-radius:8px; }
 
         /* ===== 선수 스탯 카드 ===== */
@@ -3586,26 +3607,6 @@ const setGkAward = (pid: string | null) => {
           .panel-actions button { flex: 1 1 auto; }
         }
         * { -webkit-tap-highlight-color: transparent; }
-      
-        /* === Readability improvements for jersey texts === */
-        .player-initials {
-          font-size: 7px;
-          font-weight: 700;
-          fill: #ffffff;
-          stroke: #000000;
-          stroke-width: 0.8px;
-          paint-order: stroke fill;
-          pointer-events: none;
-        }
-        .player-label {
-          font-size: 6px;
-          font-weight: 600;
-          fill: #ffffff;
-          stroke: #000000;
-          stroke-width: 0.5px;
-          paint-order: stroke fill;
-          pointer-events: none;
-        }
 `}</style>
     </div>
   );
