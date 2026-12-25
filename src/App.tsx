@@ -554,19 +554,38 @@ const PITCH_COLORS: Record<PinnieColor, { top: string; bottom: string; stripe: s
   white:  { top: "#ECEEF1", bottom: "#C9CED6", stripe: "rgba(0,0,0,.04)",       line: "rgba(30,35,45,.55)",    text: "#1a1a1a", textStroke: "rgba(255,255,255,.9)" },
 };
 
-/** 미리보기 전용 위치 (얼굴·카드 모드 공통, [0] = GK). 줄 간격이 최소 66이라 카드(높이 62)도 겹치지 않는다 */
-const PREVIEW_POINTS: Record<FormationKey, { x: number; y: number }[]> = {
-  "1-2-1": [{ x: 100, y: 244 }, { x: 100, y: 174 }, { x: 55, y: 104 }, { x: 145, y: 104 }, { x: 100, y: 38 }],
-  "2-2":   [{ x: 100, y: 244 }, { x: 55, y: 170 }, { x: 145, y: 170 }, { x: 55, y: 80 }, { x: 145, y: 80 }],
-  "3-1":   [{ x: 100, y: 244 }, { x: 35, y: 170 }, { x: 100, y: 170 }, { x: 165, y: 170 }, { x: 100, y: 70 }],
-  "2-2-1": [{ x: 100, y: 244 }, { x: 55, y: 174 }, { x: 145, y: 174 }, { x: 55, y: 104 }, { x: 145, y: 104 }, { x: 100, y: 38 }],
-  "2-2-2": [{ x: 100, y: 244 }, { x: 55, y: 174 }, { x: 145, y: 174 }, { x: 55, y: 104 }, { x: 145, y: 104 }, { x: 55, y: 38 }, { x: 145, y: 38 }],
+/**
+ * 미리보기 전용 배치 (얼굴·카드 모드 공통). y 는 얼굴+이름(또는 카드)의 세로 가운데.
+ *  - withGk: GK 자리가 있을 때. 최대 4줄, 줄 간격 68 이상
+ *  - noGk:   GK 를 표시하지 않을 때. 필드 선수가 아래까지 쓰므로 더 크게 그린다
+ */
+type Pt = { x: number; y: number };
+const cols = (y: number, ...xs: number[]): Pt[] => xs.map(x => ({ x, y }));
+const GK_POINT: Pt = { x: 100, y: 242 };
+const PREVIEW_POINTS: Record<"withGk" | "noGk", Record<FormationKey, Pt[]>> = {
+  withGk: {
+    "1-2-1": [...cols(174, 100), ...cols(106, 55, 145), ...cols(38, 100)],
+    "2-2":   [...cols(162, 55, 145), ...cols(74, 55, 145)],
+    "3-1":   [...cols(162, 35, 100, 165), ...cols(74, 100)],
+    "2-2-1": [...cols(174, 55, 145), ...cols(106, 55, 145), ...cols(38, 100)],
+    "2-2-2": [...cols(174, 55, 145), ...cols(106, 55, 145), ...cols(38, 55, 145)],
+  },
+  noGk: {
+    "1-2-1": [...cols(230, 100), ...cols(140, 55, 145), ...cols(50, 100)],
+    "2-2":   [...cols(208, 55, 145), ...cols(84, 55, 145)],
+    "3-1":   [...cols(208, 35, 100, 165), ...cols(84, 100)],
+    "2-2-1": [...cols(230, 55, 145), ...cols(140, 55, 145), ...cols(50, 100)],
+    "2-2-2": [...cols(230, 55, 145), ...cols(140, 55, 145), ...cols(50, 55, 145)],
+  },
 };
+/** 얼굴 높이(너비는 475:530 비율) · 이름 글자 · 카드 높이(너비는 663:1024 비율) */
+const PREVIEW_SIZE = {
+  withGk: { face: 56, name: 12, card: 66 },
+  noGk:   { face: 66, name: 14, card: 84 },
+};
+const GUEST_FACE = "/faces/guest.webp";      // 빈 자리(용병) 얼굴
 
 const PITCH = { x: 2, y: 2, w: 196, h: 276, stripes: 7 };
-const FACE = { w: 42, h: 47, bottom: 12 };   // 얼굴 표시 크기, 아래끝 = cy + bottom
-const PHOTO_R = 15;                          // 얼굴이 없을 때 쓰는 원의 반지름
-const MINI_CARD = { w: 40, h: 62 };
 
 function FormationPreview({
   team, roster, players, cards, teamName, formation, color, posOf, getLiveCard, showCards, sharedGkIds, onPlayerClick
@@ -590,7 +609,11 @@ function FormationPreview({
   const fields = roster.filter(pid => posOf(pid) !== "GK");
 
   const formationUsed: FormationKey = fields.length >= 6 ? "2-2-2" : formation;
-  const [gkPt, ...fieldPts] = PREVIEW_POINTS[formationUsed] ?? PREVIEW_POINTS["1-2-1"];
+  const mode = singleGK ? "withGk" : "noGk";
+  const fieldPts = PREVIEW_POINTS[mode][formationUsed] ?? PREVIEW_POINTS[mode]["1-2-1"];
+  const S = PREVIEW_SIZE[mode];
+  const blockH = S.face + S.name * 0.8;        // 이름은 얼굴 아래쪽(유니폼)에 살짝 겹친다
+  const nameY = blockH / 2 - S.name / 2;
 
   const ringColor =
     color === "red"    ? "#E74C3C" :
@@ -602,51 +625,56 @@ function FormationPreview({
   const ovrs = roster.filter(pid => !sharedGkIds.has(pid)).flatMap(pid => getLiveCard(pid)?.ovr ?? []);
   const avgOvr = ovrs.length ? Math.round(ovrs.reduce((a, b) => a + b, 0) / ovrs.length) : null;
 
-  const label = (text: string, y: number, size = 10) => (
+  const label = (text: string, y: number, size = S.name) => (
     <text x={0} y={y} dominantBaseline="middle" textAnchor="middle" fill={C.text} fontSize={size} fontWeight={800}
       stroke={C.textStroke} strokeWidth={size / 4} strokeLinejoin="round" paintOrder="stroke" style={{ fontFamily: "inherit" }}>{text}</text>
   );
 
-  /** 얼굴 → 선수 사진 → 이름 첫 글자 순서로 보여 준다 */
-  const face = (player: Player, clipId: string) => {
-    const url = faceUrlOf(player.id, cards[player.id]);
-    if (url) return (
-      <svg x={-FACE.w / 2} y={FACE.bottom - FACE.h} width={FACE.w} height={FACE.h}
-        viewBox="150 30 475 530" preserveAspectRatio="xMidYMax meet">
+  /** 투명 얼굴. bottom = 아래끝 y */
+  const faceImage = (url: string, h: number, bottom: number) => {
+    const w = h * 475 / 530;
+    return (
+      <svg x={-w / 2} y={bottom - h} width={w} height={h} viewBox="150 30 475 530" preserveAspectRatio="xMidYMax meet">
         <image href={url} width={663} height={1024} />
       </svg>
     );
-    const cy = FACE.bottom - PHOTO_R;
+  };
+
+  /** 얼굴 → 선수 사진 → 이름 첫 글자 순서로 보여 준다. 선수가 없으면 용병 */
+  const face = (player: Player | undefined, h: number, bottom: number, clipId: string) => {
+    if (!player) return faceImage(GUEST_FACE, h * 0.86, bottom); // 머리가 커서 선수 얼굴과 비슷해 보이게 줄인다
+    const url = faceUrlOf(player.id, cards[player.id]);
+    if (url) return faceImage(url, h, bottom);
+    const r = h * 0.36, cy = bottom - r;
     return (<>
-      <circle cx={0} cy={cy} r={PHOTO_R} fill="rgba(0,0,0,.25)" />
+      <circle cx={0} cy={cy} r={r} fill="rgba(0,0,0,.25)" />
       {player.photo ? (<>
-        <clipPath id={clipId}><circle cx={0} cy={cy} r={PHOTO_R} /></clipPath>
-        <image href={player.photo} x={-PHOTO_R} y={cy - PHOTO_R} width={PHOTO_R * 2} height={PHOTO_R * 2}
+        <clipPath id={clipId}><circle cx={0} cy={cy} r={r} /></clipPath>
+        <image href={player.photo} x={-r} y={cy - r} width={r * 2} height={r * 2}
           preserveAspectRatio="xMidYMid slice" clipPath={`url(#${clipId})`} />
       </>) : label(initials(player.name), cy)}
     </>);
   };
 
-  const node = (pid: string | null, { x, y }: { x: number; y: number }, slot: number) => {
+  const node = (pid: string | null, { x, y }: Pt, slot: number) => {
     const player = pid ? players.find(p => p.id === pid) : undefined;
-    if (!player) return (
-      <g key={slot} transform={`translate(${x}, ${y})`}>
-        <circle cx={0} cy={FACE.bottom - PHOTO_R} r={PHOTO_R} fill="none" stroke={C.line} strokeWidth={1.2} strokeDasharray="3 3" />
-        {label("용병", 21)}
-      </g>
-    );
-    const card = showCards ? getLiveCard(player.id) : null;
+    const card = player && showCards ? getLiveCard(player.id) : null;
+    const cardW = S.card * 663 / 1024;
+    const noStats = showCards && !!player && !card;
+    const up = noStats ? 7 : 0; // "능력치 미입력" 한 줄만큼 얼굴을 줄이고 이름을 올린다
+    const top = -blockH / 2; // 얼굴 위끝
+    const bottom = top + S.face - up;
     return (
-      <g key={slot} transform={`translate(${x}, ${y})`} data-pid={player.id}
-        onClick={onPlayerClick ? () => onPlayerClick(player.id) : undefined}
-        style={onPlayerClick ? { cursor: "pointer" } : undefined}>
+      <g key={slot} transform={`translate(${x}, ${y})`} data-pid={player?.id}
+        onClick={player && onPlayerClick ? () => onPlayerClick(player.id) : undefined}
+        style={player && onPlayerClick ? { cursor: "pointer" } : undefined}>
         {card ? (
-          <PlayerCard card={card} x={-MINI_CARD.w / 2} y={-MINI_CARD.h / 2} width={MINI_CARD.w} height={MINI_CARD.h} />
+          <PlayerCard card={card} x={-cardW / 2} y={-S.card / 2} width={cardW} height={S.card} />
         ) : (<>
-          <ellipse cx={0} cy={FACE.bottom} rx={15} ry={3.5} fill="rgba(0,0,0,.25)" />
-          {face(player, `${id}p${slot}`)}
-          {label(player.name, 21)}
-          {showCards && label("능력치 미입력", 30, 7)}
+          <ellipse cx={0} cy={bottom} rx={S.face * 0.32} ry={S.face * 0.075} fill="rgba(0,0,0,.25)" />
+          {face(player, S.face - up, bottom, `${id}p${slot}`)}
+          {label(player?.name ?? "용병", nameY - up)}
+          {noStats && label("능력치 미입력", nameY + S.name / 2 - 3, 7)}
         </>)}
       </g>
     );
@@ -687,7 +715,7 @@ function FormationPreview({
 
         {fieldPts.map((pt, i) => node(fields[i] ?? null, pt, i + 1))}
         {/* GK는 팀에 1명일 때만 (진영 고정이면 표시하지 않음) */}
-        {singleGK && node(singleGK, gkPt, 0)}
+        {singleGK && node(singleGK, GK_POINT, 0)}
       </svg>
     </div>
   );
