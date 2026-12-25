@@ -12,13 +12,13 @@ import { computeLabu, isLabuOn } from "./lib/labu/engine";
 import { makeGetLiveCard, type GetLiveCard } from "./lib/liveCard";
 import { faceUrlOf } from "./lib/defaultFaces";
 import PlayerCard from "./components/PlayerCard";
+import PlayerAnalysisView from "./components/PlayerAnalysis";
+import { analyzePlayer } from "./lib/playerAnalysis";
 import TeamBuilder, { type TeamBuildResult } from "./components/TeamBuilder";
 import SeasonManager from "./components/SeasonManager";
 import type { GKFieldProfile, LabuConfig, PlayerCard as PlayerCardData, Season } from "./lib/cardTypes";
 import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
-  RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
-  LineChart, Line, CartesianGrid
+  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer
 } from "recharts";
 
 function getActiveTeamsSafe(maybeCur?: any): TeamId[] {
@@ -1675,41 +1675,7 @@ const setGkAward = (pid: string | null) => {
   }, [statsFilterMode, statsSeason, statsRangeStart, statsRangeEnd, availableSeasons, allSessionKeysSorted]);
 
 
-  const cumulativeScores = useMemo(() => {
-    const agg: Record<string, any> = {};
-    Object.entries(sessionsByDate).forEach(([dateKey, s]) => {
-      // 경기가 없는 날(미리 명단만 짠 날)은 집계에서 완전 제외
-      const hasMatches = Array.isArray(s.matches) && s.matches.length > 0;
-      if (!hasMatches) return;
-      const sc = calcScores(s, dateKey);
-      const present = new Set<string>();
-      TEAM_IDS.forEach(t => asArray(s.rosters[t], []).forEach(pid => present.add(pid)));
-      Object.entries(sc).forEach(([pid, v]: any) => {
-        const b = agg[pid] || { goals: 0, assists: 0, cleansheets: 0, def: 0, teamBonus: 0, gkAwardPoint: 0, total: 0, days: 0, name: v.name, teamName: v.teamName, _dates: [] as string[] };
-        agg[pid] = {
-          ...b,
-          goals: b.goals + v.goals, assists: b.assists + v.assists, cleansheets: b.cleansheets + v.cleansheets,
-          def: b.def + v.def, teamBonus: b.teamBonus + v.teamBonus,
-          gkAwardPoint: (b.gkAwardPoint || 0) + (v.gkAwardPoint || 0),
-          total: b.total + v.total,
-          days: b.days + (present.has(pid) ? 1 : 0),
-          _dates: [...b._dates, dateKey]
-        };
-      });
-      present.forEach(pid => { if (!agg[pid]) agg[pid] = { goals: 0, assists: 0, def: 0, teamBonus: 0, gkAwardPoint: 0, total: 0, days: 1, name: "?", teamName: "", _dates: [dateKey] }; });
-    });
-    return agg;
-  }, [sessionsByDate, players, globalTeamNames]);
-
-  const sortedCumulative = useMemo(
-    () => Object.entries(cumulativeScores).map(([pid, v]: any) => ({
-        id: pid, ...v, average: v.days > 0 ? Math.round((v.total / v.days) * 100) / 100 : 0
-      }))
-      .sort((a, b) => b.total - a.total || collate(a.name, b.name)),
-    [cumulativeScores, collate]
-  );
-
-  // ===== 필터 적용 누적 집계(전체 순위/랭킹 보드 전용) =====
+  // ===== 필터 적용 누적 집계(전체 순위/랭킹 보드/선수 분석) =====
   const cumulativeScoresFiltered = useMemo(() => {
     const agg: Record<string, any> = {};
     filteredSessionEntries.forEach(([dateKey, s]) => {
@@ -1797,38 +1763,51 @@ const setGkAward = (pid: string | null) => {
   const [cardModalId, setCardModalId] = useState<string | null>(null);
   const cardModalPlayer = players.find(p => p.id === cardModalId);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
-  const selectedPlayerData = selectedPlayerId
-    ? sortedCumulative.find(p => p.id === selectedPlayerId)
-    : null;
+  const selectedPlayer = players.find(p => p.id === selectedPlayerId);
+  // 전체 순위 탭과 같은 집계를 쓴다 (기간 필터 공유)
+  const selectedPlayerData = sortedCumulativeFiltered.find(p => p.id === selectedPlayerId);
+  const playerAnalysis = useMemo(
+    () => page === 4 && selectedPlayerId
+      ? analyzePlayer({ entries: filteredSessionEntries, playerId: selectedPlayerId, players, scoresOf: calcScores, posOf })
+      : null,
+    [page, filteredSessionEntries, selectedPlayerId, players] // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
-  const radarData = selectedPlayerData
-    ? [
-        { stat: "Goals", value: selectedPlayerData.goals },
-        { stat: "Assists", value: selectedPlayerData.assists },
-        { stat: "Defense", value: selectedPlayerData.def },
-        { stat: "CS", value: selectedPlayerData.cleansheets },
-        { stat: "Team", value: selectedPlayerData.teamBonus },
-      ]
-    : [];
+  /** "기록 보기: 전체 / 시즌 / 기간" — 전체 순위 · 랭킹 보드 · 선수 분석이 같은 설정을 쓴다 */
+  const statsFilterBar = (hints: boolean) => (<>
+    <span className="label-strong">기록 보기:</span>
+    <select value={statsFilterMode} onChange={e => setStatsFilterMode(e.target.value as any)}>
+      <option value="all">전체</option>
+      <option value="season">시즌</option>
+      <option value="range">기간</option>
+    </select>
 
-  const sparklineData = useMemo(() => {
-    if (!selectedPlayerId) return [];
-    const entries = Object.entries(sessionsByDate).sort(([a], [b]) => a.localeCompare(b));
-    return entries.map(([dateKey, s]) => {
-      const sc = calcScores(s, dateKey);
-      const row = sc[selectedPlayerId] || { total: 0 };
-      return { date: dateKey.slice(5), total: row.total };
-    });
-  }, [sessionsByDate, selectedPlayerId]);
+    {statsFilterMode === "season" && (
+      <>
+        <span className="subtle">시즌:</span>
+        <select value={statsSeason} onChange={e => setStatsSeason(e.target.value)} style={{ minWidth: 140 }}>
+          {availableSeasons.map(s => (
+            <option key={s.id} value={s.id}>{s.name}</option>
+          ))}
+        </select>
+        {hints && <span className="hint">{(() => { const s = seasons.find(x => x.id === statsSeason); return s ? `${s.start} ~ ${s.end}` : ""; })()}</span>}
+      </>
+    )}
 
-  const globalMaxValue = useMemo(() => {
-    if (sortedCumulative.length === 0) return 10;
-    return Math.max(
-      ...sortedCumulative.flatMap(p => [
-        p.goals, p.assists, p.def, p.teamBonus, p.cleansheets
-      ])
-    );
-  }, [sortedCumulative]);
+    {statsFilterMode === "range" && (
+      <>
+        <span className="subtle">시작:</span>
+        <input type="date" value={statsRangeStart ? ensureSunday(statsRangeStart) : ""} onChange={e => setStatsRangeStart(ensureSunday(e.target.value))} />
+        <span className="subtle">끝:</span>
+        <input type="date" value={statsRangeEnd ? ensureSunday(statsRangeEnd) : ""} onChange={e => setStatsRangeEnd(ensureSunday(e.target.value))} />
+        {hints && <span className="hint">일요일로 자동 보정</span>}
+      </>
+    )}
+
+    <span className="badge-view" style={{ marginLeft: "auto" }}>
+      현재: {filterLabel} · {filteredSessionEntries.length}회차
+    </span>
+  </>);
 
   return (
     <div className="wrap" data-theme={theme}>
@@ -2389,38 +2368,7 @@ const setGkAward = (pid: string | null) => {
         <h3>전체 순위</h3>
 
         <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-          <span className="label-strong">기록 보기:</span>
-          <select value={statsFilterMode} onChange={e => setStatsFilterMode(e.target.value as any)}>
-            <option value="all">전체</option>
-            <option value="season">시즌</option>
-            <option value="range">기간</option>
-          </select>
-
-          {statsFilterMode === "season" && (
-            <>
-              <span className="subtle">시즌:</span>
-              <select value={statsSeason} onChange={e => setStatsSeason(e.target.value)} style={{ minWidth: 140 }}>
-                {availableSeasons.map(s => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-              <span className="hint">{(() => { const s = seasons.find(x => x.id === statsSeason); return s ? `${s.start} ~ ${s.end}` : ""; })()}</span>
-            </>
-          )}
-
-          {statsFilterMode === "range" && (
-            <>
-              <span className="subtle">시작:</span>
-              <input type="date" value={statsRangeStart ? ensureSunday(statsRangeStart) : ""} onChange={e => setStatsRangeStart(ensureSunday(e.target.value))} />
-              <span className="subtle">끝:</span>
-              <input type="date" value={statsRangeEnd ? ensureSunday(statsRangeEnd) : ""} onChange={e => setStatsRangeEnd(ensureSunday(e.target.value))} />
-              <span className="hint">일요일로 자동 보정</span>
-            </>
-          )}
-
-          <span className="badge-view" style={{ marginLeft: "auto" }}>
-            현재: {filterLabel} · {filteredSessionEntries.length}회차
-          </span>
+          {statsFilterBar(true)}
         </div>
 
         <div className="table-wrap">
@@ -2537,7 +2485,7 @@ const setGkAward = (pid: string | null) => {
 
       <section className={`box ${page === 4 ? "" : "hidden"}`}>
         <h3>선수별 분석</h3>
-        <div className="row">
+        <div className="row" style={{ gap: 10 }}>
           <label>선수 선택:</label>
           <select
             value={selectedPlayerId || ""}
@@ -2548,112 +2496,22 @@ const setGkAward = (pid: string | null) => {
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
+          {statsFilterBar(true)}
         </div>
 
-        {(() => {
-          const p = players.find(x => x.id === selectedPlayerId);
-          return p && page === 4 && (
-            <PlayerCardInfo player={p} getLiveCard={getLiveCard} labuOn={isLabuOn(labuConfig)} timeline={labuTimelines[p.id]} />
-          );
-        })()}
-
-        {selectedPlayerData && (
-          <div className="analysis">
-            {/* 선수 프로필 카드 */}
-            <div className="player-stat-card">
-              <div className="player-stat-photo-wrap">
-                {(() => {
-                  const photo = players.find(p => p.id === selectedPlayerId)?.photo;
-                  return photo
-                    ? <img src={photo} alt={selectedPlayerData.name} className="player-stat-photo" />
-                    : <div className="player-stat-photo-placeholder">{selectedPlayerData.name.slice(0,1)}</div>;
-                })()}
-              </div>
-              <div className="player-stat-info">
-                <div className="player-stat-name">{selectedPlayerData.name}</div>
-                <div className="player-stat-meta">
-                  <span className="player-stat-team">{selectedPlayerData.teamName}</span>
-                  <span className="player-stat-pos">{players.find(p => p.id === selectedPlayerId)?.pos || "필드"}</span>
-                </div>
-                <div className="player-stat-nums">
-                  <span><b>{selectedPlayerData.goals}</b><small>골</small></span>
-                  <span><b>{selectedPlayerData.assists}</b><small>도움</small></span>
-                  <span><b>{selectedPlayerData.def}</b><small>수비상</small></span>
-                  <span><b>{selectedPlayerData.cleansheets}</b><small>CS</small></span>
-                  <span><b>{selectedPlayerData.teamBonus}</b><small>팀보너스</small></span>
-                  <span className="player-stat-total"><b>{selectedPlayerData.total}</b><small>합계</small></span>
-                </div>
-              </div>
-            </div>
-
-            <div className="charts" style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
-              <div style={{ flex: "1 1 360px", minWidth: 320 }}>
-                <ResponsiveContainer width="100%" height={300}>
-                  <RadarChart data={[
-                    { stat: "Goals", value: selectedPlayerData.goals },
-                    { stat: "Assists", value: selectedPlayerData.assists },
-                    { stat: "Defense", value: selectedPlayerData.def },
-                    { stat: "CS", value: selectedPlayerData.cleansheets },
-                    { stat: "Team", value: selectedPlayerData.teamBonus },
-                  ]}>
-                    <PolarGrid />
-                    <PolarAngleAxis dataKey="stat" stroke="#EAEAEA" />
-                    <PolarRadiusAxis domain={[0, globalMaxValue]} stroke="#A9A9A9" />
-                    <Radar dataKey="value" stroke="#D4AF37" fill="#D4AF37" fillOpacity={0.6} />
-                  </RadarChart>
-                </ResponsiveContainer>
-              </div>
-
-              <div style={{ flex: "1 1 360px", minWidth: 320 }}>
-                <ResponsiveContainer width="100%" height={300}>
-                  <LineChart data={sparklineData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#23252B" />
-                    <XAxis dataKey="date" stroke="#EAEAEA" />
-                    <YAxis stroke="#EAEAEA" />
-                    <Tooltip />
-                    <Line type="monotone" dataKey="total" stroke="#D4AF37" />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </div>
-        )}
+        {page === 4 && selectedPlayer && (<>
+          <PlayerCardInfo player={selectedPlayer} getLiveCard={getLiveCard} labuOn={isLabuOn(labuConfig)} timeline={labuTimelines[selectedPlayer.id]} />
+          {playerAnalysis && selectedPlayerData
+            ? <PlayerAnalysisView player={selectedPlayer} profile={selectedPlayerData as any} analysis={playerAnalysis} />
+            : <p className="muted">이 기간에 참여 기록이 없습니다</p>}
+        </>)}
       </section>
 
       <section className={`box ${page === 5 ? "" : "hidden"}`}>
         <h3>🏆 선수 랭킹 보드</h3>
 
         <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 6 }}>
-          <span className="label-strong">기록 보기:</span>
-          <select value={statsFilterMode} onChange={e => setStatsFilterMode(e.target.value as any)}>
-            <option value="all">전체</option>
-            <option value="season">시즌</option>
-            <option value="range">기간</option>
-          </select>
-
-          {statsFilterMode === "season" && (
-            <>
-              <span className="subtle">시즌:</span>
-              <select value={statsSeason} onChange={e => setStatsSeason(e.target.value)} style={{ minWidth: 140 }}>
-                {availableSeasons.map(s => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-            </>
-          )}
-
-          {statsFilterMode === "range" && (
-            <>
-              <span className="subtle">시작:</span>
-              <input type="date" value={statsRangeStart ? ensureSunday(statsRangeStart) : ""} onChange={e => setStatsRangeStart(ensureSunday(e.target.value))} />
-              <span className="subtle">끝:</span>
-              <input type="date" value={statsRangeEnd ? ensureSunday(statsRangeEnd) : ""} onChange={e => setStatsRangeEnd(ensureSunday(e.target.value))} />
-            </>
-          )}
-
-          <span className="badge-view" style={{ marginLeft: "auto" }}>
-            현재: {filterLabel} · {filteredSessionEntries.length}회차
-          </span>
+          {statsFilterBar(false)}
         </div>
 
 
@@ -3034,11 +2892,6 @@ const setGkAward = (pid: string | null) => {
           border-color: rgba(200,16,46,.5);
           color: #D4A017;
           background: linear-gradient(135deg, #1A1F35, #0F1428);
-        }
-        [data-theme="worldcup"] .player-stat-team {
-          color: #D4A017;
-          background: rgba(212,160,23,.12);
-          border-color: rgba(212,160,23,.3);
         }
         [data-theme="worldcup"] .player-stat-total b { color: #D4A017; }
 
@@ -3441,7 +3294,25 @@ const setGkAward = (pid: string | null) => {
         button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
         textarea { width:100%; min-height: 80px; line-height: 1.5; }
 
-        .analysis h4 { margin: 0 0 8px; }
+        .analysis h4 { margin: 18px 0 8px; }
+
+        /* ===== 선수 분석 지표 ===== */
+        .pa-tiles { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap:8px; }
+        .pa-tile { display:flex; flex-direction:column; gap:3px; min-width:0; padding:10px 12px; border:1px solid var(--line-soft); border-radius:var(--r-sm); background:var(--bg-2); }
+        .pa-tile small { font-size:11.5px; font-weight:600; color:var(--muted); }
+        .pa-tile b { font-size:19px; font-weight:800; line-height:1.2; font-variant-numeric:tabular-nums; }
+        .pa-tile span { font-size:11.5px; color:var(--muted); }
+        .pa-form { padding:10px 12px; border:1px solid var(--line-soft); border-radius:var(--r-sm); background:var(--bg-2); font-size:14px; }
+        .pa-trend { font-size:17px; margin-right:4px; }
+        .pa-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+        .pa-chips span { padding:3px 10px; border:1px solid var(--line); border-radius:var(--r-pill); font-size:12.5px; color:var(--text-2); }
+        .pa-charts { display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap:16px; }
+        .pa-mates-grid { display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap:12px; }
+        .pa-mates h5 { margin:0 0 6px; font-size:13px; color:var(--text-2); }
+        @media (max-width: 720px) {
+          .pa-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .pa-charts, .pa-mates-grid { grid-template-columns: minmax(0, 1fr); }
+        }
 
         /* ===== 선수 카드 능력치 입력 ===== */
         .card-form-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap:8px; margin:10px 0; }
@@ -3493,7 +3364,6 @@ const setGkAward = (pid: string | null) => {
         .player-stat-info { flex:1 1 200px; display:flex; flex-direction:column; gap:6px; }
         .player-stat-name { font-size:22px; font-weight:800; color:var(--text); }
         .player-stat-meta { display:flex; gap:8px; align-items:center; }
-        .player-stat-team { font-size:13px; color:var(--gold); background:rgba(212,175,55,0.12); border:1px solid rgba(212,175,55,0.3); border-radius:999px; padding:2px 10px; }
         .player-stat-pos { font-size:12px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:2px 8px; }
         .player-stat-nums { display:flex; gap:12px; flex-wrap:wrap; margin-top:4px; }
         .player-stat-nums span { display:flex; flex-direction:column; align-items:center; min-width:40px; }
